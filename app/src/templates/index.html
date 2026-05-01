@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MobileNetV2 classifier on the Edge</title>
+    <link rel="stylesheet" href="/static/style.css">
+  </head>
+  <body>
+    <main>
+      <header class="command-bar">
+        <div>
+          <p class="eyebrow">FRDM-IMX93 / CM33 / ETHOS-U</p>
+          <h1>MobileNetV2 classifier on the Edge</h1>
+        </div>
+      </header>
+
+      <section class="panel input-panel">
+        <div class="panel-title">Image Input</div>
+        <div class="image-input">
+          <canvas id="preview" width="224" height="224"></canvas>
+          <div class="image-controls">
+            <label class="file-picker">
+              <span>Select Image</span>
+              <input id="image-file" type="file" accept="image/*">
+            </label>
+            <button id="run-button" type="button" disabled>Classify</button>
+          </div>
+          <div id="image-status" class="image-status">No image selected</div>
+        </div>
+      </section>
+
+      <section class="panel classification-panel">
+        <div class="panel-title">Classification</div>
+        <div id="classification" class="classification">Awaiting image inference</div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">Board Checks</div>
+        <div id="prerequisites" class="checks"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">Inference Checks</div>
+        <div id="checks" class="checks"></div>
+      </section>
+
+      <section class="panel terminal-panel collapsible-panel">
+        <details>
+          <summary class="panel-title">Analysis</summary>
+          <pre id="summary"></pre>
+        </details>
+      </section>
+
+      <section class="panel terminal-panel collapsible-panel">
+        <details>
+          <summary class="panel-title">Trace</summary>
+          <pre id="trace"></pre>
+        </details>
+      </section>
+    </main>
+
+    <script>
+      const button = document.getElementById("run-button");
+      const checks = document.getElementById("checks");
+      const prerequisites = document.getElementById("prerequisites");
+      const summary = document.getElementById("summary");
+      const trace = document.getElementById("trace");
+      const imageFile = document.getElementById("image-file");
+      const preview = document.getElementById("preview");
+      const imageStatus = document.getElementById("image-status");
+      const classification = document.getElementById("classification");
+      const inputBytes = 602112;
+      let tensorBytes = null;
+
+      function renderChecks(container, items) {
+        container.innerHTML = "";
+        for (const check of items || []) {
+          const item = document.createElement("div");
+          item.className = `check ${check.ok ? "pass" : "fail"}`;
+          item.textContent = `${check.ok ? "PASS" : "FAIL"} ${check.label}`;
+          container.appendChild(item);
+        }
+      }
+
+      function render(data) {
+        renderChecks(checks, data.checks);
+        renderChecks(prerequisites, data.prerequisites ? data.prerequisites.checks : []);
+
+        if (data.errors && data.errors.length) {
+          summary.textContent = data.errors.join("\n") + "\n\n" + (data.summary || "");
+        } else {
+          summary.textContent = data.summary || "";
+        }
+        trace.textContent = data.trace || "";
+        renderClassification(data.classification, data.ok);
+      }
+
+      function renderClassification(item, ok = true) {
+        classification.innerHTML = "";
+        if (!ok) {
+          const failure = document.createElement("div");
+          failure.className = "classification-failure";
+          failure.textContent = "FAIL";
+          classification.appendChild(failure);
+        }
+        if (!item) {
+          if (ok) {
+            classification.textContent = "No classification emitted";
+          }
+          return;
+        }
+        const rows = item.top5 || [item];
+        for (const [rank, row] of rows.entries()) {
+          const line = document.createElement("div");
+          line.className = rank === 0 ? "class-row top" : "class-row";
+          line.textContent = `${rank + 1}. ${row.label}  class=${row.index}  score=${row.score.toFixed(5)}`;
+          classification.appendChild(line);
+        }
+      }
+
+      async function preprocessImage(file) {
+        const bitmap = await createImageBitmap(file);
+        const ctx = preview.getContext("2d", { willReadFrequently: true });
+        const scale = 256 / Math.min(bitmap.width, bitmap.height);
+        const cropWidth = 224 / scale;
+        const cropHeight = 224 / scale;
+        const sx = (bitmap.width - cropWidth) / 2;
+        const sy = (bitmap.height - cropHeight) / 2;
+
+        ctx.clearRect(0, 0, 224, 224);
+        ctx.drawImage(bitmap, sx, sy, cropWidth, cropHeight, 0, 0, 224, 224);
+
+        const pixels = ctx.getImageData(0, 0, 224, 224).data;
+        const tensor = new Float32Array(3 * 224 * 224);
+        const mean = [0.485, 0.456, 0.406];
+        const std = [0.229, 0.224, 0.225];
+        const plane = 224 * 224;
+        for (let i = 0; i < plane; i += 1) {
+          tensor[i] = (pixels[i * 4] / 255 - mean[0]) / std[0];
+          tensor[plane + i] = (pixels[i * 4 + 1] / 255 - mean[1]) / std[1];
+          tensor[plane * 2 + i] = (pixels[i * 4 + 2] / 255 - mean[2]) / std[2];
+        }
+        return new Uint8Array(tensor.buffer);
+      }
+
+      async function runInference() {
+        if (!tensorBytes || tensorBytes.byteLength !== inputBytes) {
+          imageStatus.textContent = "Select an image first";
+          return;
+        }
+        button.disabled = true;
+        classification.textContent = "Running classification...";
+        try {
+          const response = await fetch("/api/run-image", {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: tensorBytes,
+          });
+          const data = await response.json();
+          render(data);
+        } catch (error) {
+          render({ ok: false, checks: [], errors: [String(error)], summary: "", trace: "" });
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      async function refreshPrerequisites() {
+        try {
+          const response = await fetch("/api/prerequisites");
+          const data = await response.json();
+          renderChecks(prerequisites, data.checks);
+        } catch (_) {
+        }
+      }
+
+      imageFile.addEventListener("change", async () => {
+        const file = imageFile.files && imageFile.files[0];
+        if (!file) {
+          tensorBytes = null;
+          button.disabled = true;
+          imageStatus.textContent = "No image selected";
+          return;
+        }
+        button.disabled = true;
+        imageStatus.textContent = "Preparing image...";
+        try {
+          tensorBytes = await preprocessImage(file);
+          imageStatus.textContent = `${file.name} prepared as 224x224 float32 NCHW`;
+          button.disabled = false;
+        } catch (error) {
+          tensorBytes = null;
+          imageStatus.textContent = String(error);
+        }
+      });
+
+      button.addEventListener("click", runInference);
+      refreshPrerequisites();
+    </script>
+  </body>
+</html>
