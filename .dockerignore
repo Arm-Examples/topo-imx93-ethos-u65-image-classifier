@@ -1,0 +1,13 @@
+*
+!app/
+!app/Dockerfile
+!app/src/
+!app/src/**
+!containers/
+!containers/executorch/
+!containers/executorch/Dockerfile
+!containers/executorch/build-runner.sh
+!containers/executorch/docker-entrypoint.sh
+!containers/executorch/export_mv2_imx93.py
+!containers/executorch/patches/
+!containers/executorch/patches/**
