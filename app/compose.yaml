@@ -9,7 +9,7 @@ services:
         runner_artifacts: service:runner-artifacts
     privileged: true
     ports:
-      - "3001:3000"
+      - "${WEBAPP_PORT:-3001}:3000"
     volumes:
       - /sys:/sys
       - /lib/firmware:/lib/firmware

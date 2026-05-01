@@ -1,0 +1,29 @@
+services:
+  pte-artifacts:
+    platform: linux/arm64
+    scale: 0
+    build:
+      context: containers/executorch
+      dockerfile: Dockerfile
+      target: pte-artifacts
+
+  runner-artifacts:
+    platform: linux/arm64
+    scale: 0
+    build:
+      context: containers/executorch
+      dockerfile: Dockerfile
+      target: runner-artifacts
+
+  webapp:
+    platform: linux/arm64
+    extends:
+      file: app/compose.yaml
+      service: webapp
+
+x-topo:
+  name: "i.MX93 ExecuTorch runner"
+  description: "Runs a Cortex-A web application that triggers the CM33 ExecuTorch runner through remoteproc and displays the inference trace."
+  features:
+  - "remoteproc-runtime"
+  args: {}
