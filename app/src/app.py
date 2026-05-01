@@ -1,9 +1,10 @@
 import mmap
 import os
 import re
-import shutil
+import select
 import subprocess
 import struct
+import termios
 import time
 from pathlib import Path
 
@@ -12,11 +13,10 @@ from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 
-RPROC = Path(os.environ.get("RPROC", "/sys/class/remoteproc/remoteproc0"))
-TRACE = Path(os.environ.get("TRACE", "/sys/kernel/debug/remoteproc/remoteproc0/trace0"))
-FIRMWARE_NAME = os.environ.get("FIRMWARE_NAME", "executorch_runner_cm33.elf")
-FIRMWARE_SOURCE = Path(os.environ.get("FIRMWARE_SOURCE", "/opt/mv2-imx93/executorch_runner_cm33.elf"))
-FIRMWARE_DEST = Path(os.environ.get("FIRMWARE_DEST", f"/lib/firmware/{FIRMWARE_NAME}"))
+RPROC_NAME = os.environ.get("RPROC_NAME", "imx-rproc")
+RPROC_ENV = os.environ.get("RPROC")
+TRACE_ENV = os.environ.get("TRACE")
+RPMSG_DEVICE = Path(os.environ.get("RPMSG_DEVICE", "/dev/ttyRPMSG0"))
 PTE_SOURCE = Path(os.environ.get("PTE_SOURCE", "/opt/mv2-imx93/mv2_ethosu65_256.pte"))
 PTE_ADDR = int(os.environ.get("PTE_ADDR", "0xC0000000"), 0)
 INPUT_ADDR = int(os.environ.get("INPUT_ADDR", "0xC036D000"), 0)
@@ -24,15 +24,17 @@ INPUT_SIZE = int(os.environ.get("INPUT_SIZE", "602112"))
 MODEL_REGION_SIZE = int(os.environ.get("MODEL_REGION_SIZE", "0x400000"), 0)
 LABELS_SOURCE = Path(os.environ.get("LABELS_SOURCE", "/opt/mv2-imx93/imagenet_classes.txt"))
 RUN_TIMEOUT_SECONDS = int(os.environ.get("RUN_TIMEOUT_SECONDS", "25"))
+RPROC_TIMEOUT_SECONDS = int(os.environ.get("RPROC_TIMEOUT_SECONDS", "20"))
 EXPECTED_MODEL_REG = bytes.fromhex("00000000c00000000000000000400000")
 EXPECTED_ETHOSU_REG = bytes.fromhex("00000000a80000000000000008000000")
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+RPMSGTTY_ACTIVATED = False
 
 
 CHECKS = [
-    ("remoteproc running", "remoteproc_state=running"),
+    ("remoteproc active", "remoteproc_active=true"),
     ("Inference completed", "1 inferences finished"),
-    ("Program completed", "Program complete, exiting"),
+    ("RPMsg completion emitted", "CM33: done status=ok"),
     ("Top-1 classification emitted", "CM33: top1 index="),
     ("Top-5 classification emitted", "CM33: top5 index="),
 ]
@@ -54,6 +56,41 @@ def read_bytes(path: Path) -> bytes:
         return path.read_bytes()
     except FileNotFoundError:
         return b""
+
+
+def remoteproc_path() -> Path:
+    if RPROC_ENV:
+        return Path(RPROC_ENV)
+
+    for candidate in sorted(Path("/sys/class/remoteproc").glob("remoteproc*")):
+        name = read_text(candidate / "name").strip()
+        if name == RPROC_NAME or name.startswith(f"{RPROC_NAME}."):
+            return candidate
+
+    candidates = sorted(Path("/sys/class/remoteproc").glob("remoteproc*"))
+    return candidates[0] if candidates else Path("/sys/class/remoteproc/remoteproc0")
+
+
+def trace_path() -> Path:
+    if TRACE_ENV:
+        return Path(TRACE_ENV)
+    return Path("/sys/kernel/debug/remoteproc") / remoteproc_path().name / "trace0"
+
+
+def remoteproc_state() -> str:
+    return read_text(remoteproc_path() / "state").strip() or "unknown"
+
+
+def remoteproc_active() -> bool:
+    return remoteproc_state() in {"running", "attached"}
+
+
+def wait_for_remoteproc_active() -> None:
+    deadline = time.monotonic() + RPROC_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if remoteproc_active():
+            return
+        time.sleep(0.25)
 
 
 def check_prerequisites() -> dict:
@@ -85,6 +122,14 @@ def check_prerequisites() -> dict:
             "ok": Path("/proc/device-tree/reserved-memory/ethosu_region@A8000000/no-map").exists(),
         },
         {
+            "label": f"remoteproc {RPROC_NAME} present",
+            "ok": remoteproc_path().exists(),
+        },
+        {
+            "label": "remoteproc active",
+            "ok": remoteproc_active(),
+        },
+        {
             "label": "model range reserved in iomem",
             "ok": "c0000000-c03fffff : reserved" in iomem.lower(),
         },
@@ -103,10 +148,6 @@ def check_prerequisites() -> dict:
         {
             "label": "PTE present in image",
             "ok": PTE_SOURCE.exists(),
-        },
-        {
-            "label": "CM33 ELF present in image",
-            "ok": FIRMWARE_SOURCE.exists(),
         },
         {
             "label": "ImageNet labels present in image",
@@ -131,7 +172,7 @@ def check_prerequisites() -> dict:
 
 
 def ensure_debugfs() -> None:
-    if TRACE.exists():
+    if trace_path().exists():
         return
     subprocess.run(
         ["mount", "-t", "debugfs", "none", "/sys/kernel/debug"],
@@ -139,10 +180,6 @@ def ensure_debugfs() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-
-
-def install_firmware() -> None:
-    shutil.copyfile(FIRMWARE_SOURCE, FIRMWARE_DEST)
 
 
 def stage_pte() -> int:
@@ -192,55 +229,129 @@ def read_devmem(addr: int, size: int) -> bytes:
             mapped.close()
 
 
-def remoteproc_state() -> str:
-    return read_text(RPROC / "state").strip() or "unknown"
+def activate_rpmsgtty() -> None:
+    """Best-effort activation by writing a char to the ttyRPMSG device."""
+    global RPMSGTTY_ACTIVATED
+
+    if RPMSGTTY_ACTIVATED:
+        return
+
+    for _ in range(30):
+        candidates = [item for item in rpmsg_candidates() if item.exists()]
+        if candidates:
+            break
+        print("RPMsg TTY not present yet; waiting...")
+        time.sleep(1)
+
+    try:
+        candidates = [item for item in rpmsg_candidates() if item.exists()]
+        if not candidates:
+            print("RPMsg TTY not present after 30s; skipping activation")
+            return
+
+        with open(candidates[0], "w", buffering=1) as device:
+            termios.tcflush(device.fileno(), termios.TCIOFLUSH)
+            device.write("PING\n")
+            device.flush()
+
+        RPMSGTTY_ACTIVATED = True
+        print(f"Activated RPMsg TTY {candidates[0]}")
+    except Exception as err:
+        print(f"Failed to activate RPMsg TTY: {err}")
+
+
+def rpmsg_candidates() -> list[Path]:
+    configured = [RPMSG_DEVICE]
+    discovered = sorted(Path("/dev").glob("ttyRPMSG*"))
+    return configured + [item for item in discovered if item not in configured]
+
+
+def rpmsg_tty_diagnostics() -> str:
+    devices = ", ".join(str(item) for item in sorted(Path("/dev").glob("ttyRPMSG*")))
+    rpmsg_devices = ", ".join(item.name for item in sorted(Path("/sys/bus/rpmsg/devices").glob("*")))
+    rpmsg_drivers = ", ".join(item.name for item in sorted(Path("/sys/bus/rpmsg/drivers").glob("*")))
+
+    return (
+        f"configured_device={RPMSG_DEVICE}; "
+        f"remoteproc={remoteproc_path()}; "
+        f"remoteproc_state={remoteproc_state()}; "
+        f"tty_devices={devices or 'none'}; "
+        f"rpmsg_devices={rpmsg_devices or 'none'}; "
+        f"rpmsg_drivers={rpmsg_drivers or 'none'}"
+    )
+
+
+def run_rpmsg_command(command: str) -> str:
+    last_error = None
+    activate_rpmsgtty()
+    deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
+
+    while time.monotonic() < deadline:
+        for device in rpmsg_candidates():
+            if not device.exists():
+                continue
+            try:
+                with open(device, "r+b", buffering=0) as rpmsg:
+                    termios.tcflush(rpmsg.fileno(), termios.TCIOFLUSH)
+                    rpmsg.write(command.encode("ascii"))
+                    output = bytearray()
+                    while time.monotonic() < deadline:
+                        timeout = max(0, min(0.5, deadline - time.monotonic()))
+                        readable, _, _ = select.select([rpmsg], [], [], timeout)
+                        if not readable:
+                            continue
+                        chunk = rpmsg.read(512)
+                        if not chunk:
+                            continue
+                        output.extend(chunk)
+                        text = output.decode("utf-8", errors="replace")
+                        if "CM33: done status=" in text:
+                            return text
+            except OSError as exc:
+                last_error = f"{device}: {exc}"
+        time.sleep(0.25)
+
+    if last_error is not None:
+        raise TimeoutError(f"RPMsg command timed out; last error: {last_error}")
+    raise TimeoutError(
+        "RPMsg command timed out; no ttyRPMSG device responded. "
+        f"{rpmsg_tty_diagnostics()}"
+    )
 
 
 def start_runner(input_data: bytes | None = None) -> dict:
+    wait_for_remoteproc_active()
     prereq = check_prerequisites()
     if not prereq["ok"]:
         return analyze_trace(
-            f"remoteproc_state={remoteproc_state()}\n",
+            f"remoteproc_state={remoteproc_state()}\n"
+            f"remoteproc_active={str(remoteproc_active()).lower()}\n",
             ["Board prerequisite check failed"],
             prereq,
         )
 
-    ensure_debugfs()
-    install_firmware()
     pte_size = stage_pte()
     pte_magic_after_pte = read_devmem(PTE_ADDR + 4, 4)
     input_size = stage_input(input_data) if input_data is not None else 0
     pte_magic_after_input = read_devmem(PTE_ADDR + 4, 4)
-
-    errors = []
-    try:
-        write_text(RPROC / "state", "stop")
-    except OSError as exc:
-        errors.append(f"stop ignored: {exc}")
-
-    write_text(RPROC / "firmware", FIRMWARE_NAME)
-    write_text(RPROC / "state", "start")
-
-    deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
-    trace = ""
-    while time.monotonic() < deadline:
-        trace = read_text(TRACE)
-        if "Program complete, exiting" in trace:
-            break
-        time.sleep(0.5)
+    rpmsg_output = run_rpmsg_command("RUN\n")
+    ensure_debugfs()
+    trace = read_text(trace_path())
 
     state = remoteproc_state()
     combined = (
         f"remoteproc_state={state}\n"
+        f"remoteproc_active={str(remoteproc_active()).lower()}\n"
         f"staged_pte_bytes={pte_size}\n"
         f"staged_pte_addr=0x{PTE_ADDR:x}\n"
         f"pte_magic_after_pte={pte_magic_after_pte!r}\n"
         f"pte_magic_after_input={pte_magic_after_input!r}\n"
         f"staged_input_bytes={input_size}\n"
         f"staged_input_addr=0x{INPUT_ADDR:x}\n"
+        f"{rpmsg_output}"
         f"{trace}"
     )
-    return analyze_trace(combined, errors, prereq)
+    return analyze_trace(combined, [], prereq)
 
 
 def labels() -> list[str]:
@@ -298,6 +409,7 @@ def analyze_trace(
     interesting_lines = []
     prefixes = (
         "remoteproc_state=",
+        "remoteproc_active=",
         "staged_pte_",
         "staged_input_",
         "I: Test Case",
@@ -333,10 +445,13 @@ def run_inference():
     try:
         return jsonify(start_runner())
     except Exception as exc:
-        trace = read_text(TRACE)
+        ensure_debugfs()
+        trace = read_text(trace_path())
         return jsonify(
             analyze_trace(
-                f"remoteproc_state={remoteproc_state()}\n{trace}",
+                f"remoteproc_state={remoteproc_state()}\n"
+                f"remoteproc_active={str(remoteproc_active()).lower()}\n"
+                f"{trace}",
                 [f"{type(exc).__name__}: {exc}"],
             )
         ), 500
@@ -347,10 +462,13 @@ def run_image_inference():
     try:
         return jsonify(start_runner(request.get_data()))
     except Exception as exc:
-        trace = read_text(TRACE)
+        ensure_debugfs()
+        trace = read_text(trace_path())
         return jsonify(
             analyze_trace(
-                f"remoteproc_state={remoteproc_state()}\n{trace}",
+                f"remoteproc_state={remoteproc_state()}\n"
+                f"remoteproc_active={str(remoteproc_active()).lower()}\n"
+                f"{trace}",
                 [f"{type(exc).__name__}: {exc}"],
             )
         ), 500
@@ -358,7 +476,12 @@ def run_image_inference():
 
 @app.get("/api/trace")
 def get_trace():
-    trace = f"remoteproc_state={remoteproc_state()}\n{read_text(TRACE)}"
+    ensure_debugfs()
+    trace = (
+        f"remoteproc_state={remoteproc_state()}\n"
+        f"remoteproc_active={str(remoteproc_active()).lower()}\n"
+        f"{read_text(trace_path())}"
+    )
     return jsonify(analyze_trace(trace))
 
 

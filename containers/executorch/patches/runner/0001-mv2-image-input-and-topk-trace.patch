@@ -1,8 +1,41 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0b7ec55..cf2928e 100644
+index 0b7ec55..3929487 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -60,6 +60,8 @@ target_compile_definitions(${MCUX_SDK_PROJECT_NAME} PRIVATE
+@@ -20,6 +20,21 @@ mcux_add_source(
+         source/arm_executor_runner.cpp
+         source/arm_memory_allocator.cpp
+         source/rsc_table.c
++        source/fsl_mu.h
++        source/rpmsg_config.h
++)
++
++set(RPMSG_LITE_ROOT ${SdkRootDirPath}/middleware/multicore/rpmsg-lite)
++
++mcux_add_source(
++    BASE_PATH ${RPMSG_LITE_ROOT}
++    SOURCES
++        lib/common/llist.c
++        lib/rpmsg_lite/rpmsg_lite.c
++        lib/rpmsg_lite/rpmsg_ns.c
++        lib/rpmsg_lite/porting/environment/rpmsg_env_bm.c
++        lib/rpmsg_lite/porting/platform/imx93_m33/rpmsg_platform.c
++        lib/virtio/virtqueue.c
+ )
+
+ # Add Ethos-U core driver source files
+@@ -36,6 +50,10 @@ target_include_directories(${MCUX_SDK_PROJECT_NAME} PRIVATE
+     ${CMAKE_CURRENT_SOURCE_DIR}/executorch/include
+     ${CMAKE_CURRENT_SOURCE_DIR}/executorch/include/executorch
+     ${CMAKE_CURRENT_SOURCE_DIR}/source
++    ${RPMSG_LITE_ROOT}/lib/include
++    ${RPMSG_LITE_ROOT}/lib/include/platform/imx93_m33
++    ${RPMSG_LITE_ROOT}/lib/include/environment/bm
++    ${SdkRootDirPath}/drivers/mu
+     ${SdkRootDirPath}/middleware/eiq/ethos-u-core-software/core_driver/include
+     ${SdkRootDirPath}/middleware/eiq/ethos-u-core-software/core_driver/src
+ )
+@@ -60,6 +77,8 @@ target_compile_definitions(${MCUX_SDK_PROJECT_NAME} PRIVATE
      ET_ARM_BAREMETAL_METHOD_ALLOCATOR_POOL_SIZE=0x6000    # 24KB (reduced for stack room)
      ET_ARM_BAREMETAL_SCRATCH_TEMP_ALLOCATOR_POOL_SIZE=0x200000  # 2MB (MobileNetV2 needs ~1.5MB)
      ET_MODEL_PTE_ADDR=0xC0000000
@@ -12,10 +45,73 @@ index 0b7ec55..cf2928e 100644
      ETHOSU65=1
      ARM_MATH_CM33
 diff --git a/source/arm_executor_runner.cpp b/source/arm_executor_runner.cpp
-index 3249e7d..4a2526f 100644
+index 3249e7d..24c94fb 100644
 --- a/source/arm_executor_runner.cpp
 +++ b/source/arm_executor_runner.cpp
-@@ -1159,6 +1159,36 @@ void print_outputs(RunnerContext& ctx) {
+@@ -102,6 +102,10 @@
+ #include "arm_memory_allocator.h"
+ #include "rsc_table.h"
+ #include "arm_perf_monitor.h"
++#include "rpmsg_lite.h"
++#include "rpmsg_ns.h"
++#include "rpmsg_platform.h"
++#include "rpmsg_env.h"
+
+ /* Override operator new to detect allocation failures */
+ static void trace_write(const char* buf, size_t len);
+@@ -700,6 +704,51 @@ Error prepare_input_tensors(
+   return err;
+ }
+
++Error refresh_input_tensors(
++    Method& method,
++    const std::vector<std::pair<char*, size_t>>& input_buffers) {
++  MethodMeta method_meta = method.method_meta();
++  size_t num_inputs = method_meta.num_inputs();
++
++  ET_CHECK_OR_RETURN_ERROR(
++      input_buffers.size() > 0 && num_inputs == input_buffers.size(),
++      InvalidArgument,
++      "Wrong number of input buffers compared to method");
++
++  std::vector<EValue> input_evalues(num_inputs);
++  Error err = method.get_inputs(input_evalues.data(), num_inputs);
++  ET_CHECK_OK_OR_RETURN_ERROR(err);
++
++  for (size_t i = 0; i < num_inputs; i++) {
++    auto tag = method_meta.input_tag(i);
++    ET_CHECK_OK_OR_RETURN_ERROR(tag.error());
++    if (tag.get() != Tag::Tensor) {
++      continue;
++    }
++
++    Result<TensorInfo> tensor_meta = method_meta.input_tensor_meta(i);
++    ET_CHECK_OK_OR_RETURN_ERROR(tensor_meta.error());
++
++    auto [buffer, buffer_size] = input_buffers.at(i);
++    if (buffer_size != tensor_meta->nbytes()) {
++      ET_LOG(
++          Error,
++          "input size (%d) and tensor size (%d) mismatch!",
++          buffer_size,
++          tensor_meta->nbytes());
++      return Error::InvalidArgument;
++    }
++    if (!input_evalues[i].isTensor()) {
++      return Error::InvalidArgument;
++    }
++
++    Tensor& tensor = input_evalues[i].toTensor();
++    std::memcpy(tensor.mutable_data_ptr<int8_t>(), buffer, buffer_size);
++  }
++
++  return Error::Ok;
++}
++
+ #if defined(SEMIHOSTING)
+
+ std::pair<char*, size_t> read_binary_file(
+@@ -1159,6 +1208,36 @@ void print_outputs(RunnerContext& ctx) {
              (int)tensor.numel() - limit);
          if (n > 0) trace_write(buf, n);
        }
@@ -52,10 +148,201 @@ index 3249e7d..4a2526f 100644
      } else {
        n = snprintf(buf, sizeof(buf), "  Output[%d]: not a tensor\n", i);
        if (n > 0) trace_write(buf, n);
-@@ -1411,6 +1441,17 @@ int main(int argc, const char* argv[]) {
+@@ -1166,6 +1245,68 @@ void print_outputs(RunnerContext& ctx) {
+   }
+ }
+
++bool format_topk_outputs(RunnerContext& ctx, char* out, size_t out_size) {
++  std::vector<EValue> outputs(ctx.method.value()->outputs_size());
++  Error status =
++      ctx.method.value()->get_outputs(outputs.data(), outputs.size());
++  ET_CHECK(status == Error::Ok);
++
++  for (int i = 0; i < (int)outputs.size(); ++i) {
++    if (!outputs[i].isTensor()) {
++      continue;
++    }
++    Tensor tensor = outputs[i].toTensor();
++    if (tensor.scalar_type() != ScalarType::Float || tensor.numel() <= 0) {
++      continue;
++    }
++
++    const float* values = tensor.const_data_ptr<float>();
++    int top_idx[5] = {-1, -1, -1, -1, -1};
++    float top_val[5] = {
++        -3.402823466e+38F,
++        -3.402823466e+38F,
++        -3.402823466e+38F,
++        -3.402823466e+38F,
++        -3.402823466e+38F};
++    for (int j = 0; j < (int)tensor.numel(); ++j) {
++      float value = values[j];
++      for (int k = 0; k < 5; ++k) {
++        if (value > top_val[k]) {
++          for (int m = 4; m > k; --m) {
++            top_val[m] = top_val[m - 1];
++            top_idx[m] = top_idx[m - 1];
++          }
++          top_val[k] = value;
++          top_idx[k] = j;
++          break;
++        }
++      }
++    }
++
++    int n = snprintf(
++        out,
++        out_size,
++        "CM33: top1 index=%d score_raw=%d\n"
++        "CM33: top5 index=%d,%d,%d,%d,%d score_raw=%d,%d,%d,%d,%d\n",
++        top_idx[0],
++        *(const int*)&top_val[0],
++        top_idx[0],
++        top_idx[1],
++        top_idx[2],
++        top_idx[3],
++        top_idx[4],
++        *(const int*)&top_val[0],
++        *(const int*)&top_val[1],
++        *(const int*)&top_val[2],
++        *(const int*)&top_val[3],
++        *(const int*)&top_val[4]);
++    return n > 0 && (size_t)n < out_size;
++  }
++
++  snprintf(out, out_size, "CM33: error no_float_output\n");
++  return false;
++}
++
+ void write_etdump(RunnerContext& ctx) {
+ #if defined(ET_EVENT_TRACER_ENABLED)
+ #if !defined(SEMIHOSTING)
+@@ -1366,6 +1507,121 @@ bool run_model(RunnerContext& ctx, const void* model_pte) {
+   return model_ok;
+ }
+
++struct RpmsgService {
++  struct rpmsg_lite_instance rpmsg_context;
++  struct rpmsg_lite_ept_static_context endpoint_context;
++  struct rpmsg_lite_instance* instance = nullptr;
++  struct rpmsg_lite_endpoint* endpoint = nullptr;
++  uint32_t remote_addr = RL_ADDR_ANY;
++  volatile bool command_ready = false;
++  uint32_t command_len = 0;
++  char command[128];
++};
++
++static RpmsgService g_rpmsg_service;
++
++constexpr uintptr_t kRpmsgShmemBase = 0xA4000000U;
++constexpr uint32_t kRpmsgLinkId = RL_PLATFORM_IMX93_M33_A55_SRTM_LINK_ID;
++constexpr uint32_t kRpmsgEndpointAddr = 30U;
++constexpr const char* kRpmsgEndpointName = "rpmsg-tty";
++
++int32_t rpmsg_command_callback(
++    void* payload,
++    uint32_t payload_len,
++    uint32_t src,
++    void* priv) {
++  RpmsgService* service = reinterpret_cast<RpmsgService*>(priv);
++  if (service == nullptr || service->command_ready) {
++    return RL_RELEASE;
++  }
++
++  uint32_t copy_len = payload_len < sizeof(service->command) - 1
++      ? payload_len
++      : sizeof(service->command) - 1;
++  memcpy(service->command, payload, copy_len);
++  service->command[copy_len] = '\0';
++  service->command_len = copy_len;
++  service->remote_addr = src;
++  service->command_ready = true;
++  return RL_RELEASE;
++}
++
++bool rpmsg_service_init(RpmsgService& service) {
++  memset(&service.rpmsg_context, 0, sizeof(service.rpmsg_context));
++  memset(&service.endpoint_context, 0, sizeof(service.endpoint_context));
++  service.instance = nullptr;
++  service.endpoint = nullptr;
++  service.remote_addr = RL_ADDR_ANY;
++  service.command_ready = false;
++  service.command_len = 0;
++  env_init();
++  service.instance = rpmsg_lite_remote_init(
++      reinterpret_cast<void*>(kRpmsgShmemBase),
++      kRpmsgLinkId,
++      RL_NO_FLAGS,
++      &service.rpmsg_context);
++  if (service.instance == nullptr) {
++    ET_LOG(Error, "RPMsg remote init failed");
++    return false;
++  }
++
++  while (0 == rpmsg_lite_wait_for_link_up(service.instance, RL_MS_PER_INTERVAL)) {
++  }
++
++  service.endpoint = rpmsg_lite_create_ept(
++      service.instance,
++      kRpmsgEndpointAddr,
++      rpmsg_command_callback,
++      &service,
++      &service.endpoint_context);
++  if (service.endpoint == nullptr) {
++    ET_LOG(Error, "RPMsg endpoint create failed");
++    return false;
++  }
++
++  int32_t status = rpmsg_ns_announce(
++      service.instance,
++      service.endpoint,
++      kRpmsgEndpointName,
++      RL_NS_CREATE);
++  if (status != RL_SUCCESS) {
++    ET_LOG(Error, "RPMsg name service announce failed: %d", status);
++    return false;
++  }
++
++  ET_LOG(Info, "RPMsg endpoint '%s' ready", kRpmsgEndpointName);
++  return true;
++}
++
++bool rpmsg_send_line(RpmsgService& service, const char* line) {
++  if (service.remote_addr == RL_ADDR_ANY) {
++    return false;
++  }
++  size_t len = strlen(line);
++  int32_t status = rpmsg_lite_send(
++      service.instance,
++      service.endpoint,
++      service.remote_addr,
++      const_cast<char*>(line),
++      len,
++      RL_BLOCK);
++  return status == RL_SUCCESS;
++}
++
++bool rpmsg_receive_command(RpmsgService& service, char* command, size_t size) {
++  while (!service.command_ready) {
++    __WFE();
++  }
++  uint32_t len = service.command_len;
++  if (len >= size) {
++    len = size - 1;
++  }
++  memcpy(command, service.command, len);
++  command[len < size ? len : size - 1] = '\0';
++  service.command_ready = false;
++  return true;
++}
++
+ } // namespace
+
+ int main(int argc, const char* argv[]) {
+@@ -1411,6 +1657,17 @@ int main(int argc, const char* argv[]) {
    executorch::runtime::runtime_init();
    std::vector<std::pair<char*, size_t>> input_buffers;
- 
+
 +#if defined(ET_INPUT_ADDR) && defined(ET_INPUT_SIZE)
 +  input_buffers.push_back(std::make_pair(
 +      reinterpret_cast<char*>(ET_INPUT_ADDR),
@@ -70,3 +357,313 @@ index 3249e7d..4a2526f 100644
  #if defined(ET_MODEL_PTE_ADDR)
    // pte not in a known array but just on a memory/flash address
    // As we dont know the size we pick something big enough
+@@ -1483,22 +1749,59 @@ int main(int argc, const char* argv[]) {
+       model_pte[6],
+       model_pte[7]);
+
+-  runner_init(ctx, input_buffers, pte_size);
+-  /* Reset trace buffer before inference to capture output clearly (3KB limit) */
+-  trace_idx = 0;
+-  rsc_trace_buf[0] = '\0';
+-  bool model_ok = run_model(ctx, model_pte);
+-  ET_LOG(Info, "Model run: %d", model_ok);
++  RpmsgService& service = g_rpmsg_service;
++  bool rpmsg_ok = rpmsg_service_init(service);
++  ET_CHECK_MSG(rpmsg_ok == true, "Problem initializing RPMsg service");
++  ET_LOG(Info, "Resident inference service ready.");
++
++  bool runner_ready = false;
++  char command[128];
++  char result[384];
++  while (true) {
++    if (!rpmsg_receive_command(service, command, sizeof(command))) {
++      continue;
++    }
+
+-  log_mem_status(ctx);
+-  write_etdump(ctx);
++    if (strncmp(command, "PING", 4) == 0 ||
++        strncmp(command, "hello", 5) == 0 ||
++        strncmp(command, "0", 1) == 0) {
++      rpmsg_send_line(service, "CM33: pong\n");
++      continue;
++    }
+
+-  ET_CHECK_MSG(model_ok == true, "Problem running model");
++    if (strncmp(command, "RUN", 3) != 0) {
++      rpmsg_send_line(service, "CM33: error unknown_command\n");
++      continue;
++    }
++
++    if (!runner_ready) {
++      ET_LOG(Info, "Initializing runner after first RUN command.");
++      runner_init(ctx, input_buffers, pte_size);
++      runner_ready = true;
++    } else {
++      Error input_status = refresh_input_tensors(*ctx.method.value(), input_buffers);
++      if (input_status != Error::Ok) {
++        rpmsg_send_line(service, "CM33: error refresh_input_failed\n");
++        continue;
++      }
++    }
++
++    trace_idx = 0;
++    rsc_trace_buf[0] = '\0';
++    bool model_ok = run_model(ctx, model_pte);
++    ET_LOG(Info, "Model run: %d", model_ok);
++
++    if (format_topk_outputs(ctx, result, sizeof(result))) {
++      rpmsg_send_line(service, result);
++    } else {
++      rpmsg_send_line(service, "CM33: error no_classification\n");
++    }
++
++    rpmsg_send_line(service, model_ok ? "CM33: done status=ok\n" : "CM33: done status=fail\n");
++  }
+
+-  ET_LOG(Info, "Program complete, exiting.");
+ #if defined(SEMIHOSTING)
+   _exit(0);
+ #endif
+-  ET_LOG(Info, "\04");
+   return 0;
+ }
+diff --git a/source/rsc_table.c b/source/rsc_table.c
+index f6dd2b9..936e720 100644
+--- a/source/rsc_table.c
++++ b/source/rsc_table.c
+@@ -3,11 +3,8 @@
+  * SPDX-License-Identifier: BSD-3-Clause
+  *
+  * Self-contained resource table for i.MX93 CM33 remoteproc.
+- * Provides a trace buffer (for PRINTF output visible from Linux).
+- *
+- * Trace-only: the RPMsg VirtIO device entry has been removed to avoid
+- * imx_rproc_kick timeout errors (-ETIME) when the firmware does not
+- * implement virtio/RPMsg handling.
++ * Provides a trace buffer (for PRINTF output visible from Linux) and
++ * an RPMsg virtio device used by the resident inference service.
+  *
+  * The trace buffer da (device address) is set at compile time so that
+  * Linux remoteproc can translate it when parsing the ELF — before
+@@ -45,6 +42,7 @@ const struct remote_resource_table resources = {
+
+     .offset = {
+         offsetof(struct remote_resource_table, trace),
++        offsetof(struct remote_resource_table, rpmsg_vdev),
+     },
+
+     /* ---- Entry 0: trace buffer ---- */
+@@ -55,6 +53,33 @@ const struct remote_resource_table resources = {
+         .reserved = 0,
+         .name     = "cm33_log",
+     },
++
++    /* ---- Entry 1: RPMsg virtio device ---- */
++    .rpmsg_vdev = {
++        .type          = RSC_VDEV,
++        .id            = VIRTIO_ID_RPMSG,
++        .notifyid      = 0,
++        .dfeatures     = (1U << VIRTIO_RPMSG_F_NS),
++        .gfeatures     = 0,
++        .config_len    = 0,
++        .status        = 0,
++        .num_of_vrings = 2,
++        .reserved      = {0, 0},
++    },
++    .rpmsg_vring0 = {
++        .da       = RPMSG_VRING0_DA,
++        .align    = RPMSG_VRING_ALIGN,
++        .num      = RPMSG_VRING_NUM,
++        .notifyid = 0,
++        .reserved = 0,
++    },
++    .rpmsg_vring1 = {
++        .da       = RPMSG_VRING1_DA,
++        .align    = RPMSG_VRING_ALIGN,
++        .num      = RPMSG_VRING_NUM,
++        .notifyid = 1,
++        .reserved = 0,
++    },
+ };
+
+ void copyResourceTable(void)
+diff --git a/source/rsc_table.h b/source/rsc_table.h
+index 60f6d9d..90c6453 100644
+--- a/source/rsc_table.h
++++ b/source/rsc_table.h
+@@ -3,8 +3,8 @@
+  * SPDX-License-Identifier: BSD-3-Clause
+  *
+  * Self-contained resource table header for remoteproc on i.MX93 CM33.
+- * No dependency on rpmsg_lite or libmetal — just enough for Linux to
+- * find the resource table in the ELF and set up a trace buffer.
++ * Provides a trace buffer and a virtio RPMsg vdev so Linux can expose
++ * an RPMsg TTY for the resident inference service.
+  */
+
+ #ifndef RSC_TABLE_H_
+@@ -21,8 +21,8 @@ extern "C" {
+ #define RESOURCE_TABLE_START 0x2001E000U
+ #define RESOURCE_TABLE_SIZE  0x1000U
+
+-/* Number of top-level resource entries (trace only, no RPMsg vdev) */
+-#define NO_RESOURCE_ENTRIES 1
++/* Number of top-level resource entries: trace + RPMsg vdev */
++#define NO_RESOURCE_ENTRIES 2
+
+ /* Trace buffer size (3 KB — fits in m_rsc_tbl after resource table at 0x200) */
+ #define RSC_TRACE_BUF_SIZE 0xC00
+@@ -43,6 +43,14 @@ extern "C" {
+ #define RSC_TRACE    2
+ #define RSC_VDEV     3
+
++#define VIRTIO_ID_RPMSG 7
++#define VIRTIO_RPMSG_F_NS 0
++
++#define RPMSG_VRING0_DA 0xA4000000U
++#define RPMSG_VRING1_DA 0xA4008000U
++#define RPMSG_VRING_ALIGN 0x1000U
++#define RPMSG_VRING_NUM 256U
++
+ /* ---- Struct definitions matching the remoteproc resource format ---- */
+
+ struct fw_rsc_trace {
+@@ -73,9 +81,7 @@ struct fw_rsc_vdev {
+     uint8_t  reserved[2];
+ };
+
+-/* Top-level table that remoteproc parses from the .resource_table section.
+- * Trace-only: no RPMsg vdev, which avoids imx_rproc_kick timeout errors
+- * when the firmware doesn't implement virtio/RPMsg handling. */
++/* Top-level table that remoteproc parses from the .resource_table section. */
+ struct remote_resource_table {
+     uint32_t version;
+     uint32_t num;
+@@ -84,6 +90,11 @@ struct remote_resource_table {
+
+     /* Entry 0 — trace buffer */
+     struct fw_rsc_trace trace;
++
++    /* Entry 1 — RPMsg virtio device and its two vrings */
++    struct fw_rsc_vdev rpmsg_vdev;
++    struct fw_rsc_vdev_vring rpmsg_vring0;
++    struct fw_rsc_vdev_vring rpmsg_vring1;
+ };
+
+ /*
+diff --git a/source/rpmsg_config.h b/source/rpmsg_config.h
+new file mode 100644
+index 0000000..bebb34a
+--- /dev/null
++++ b/source/rpmsg_config.h
+@@ -0,0 +1,29 @@
++/*
++ * RPMsg-Lite configuration for the i.MX93 CM33 resident inference service.
++ */
++
++#ifndef RPMSG_CONFIG_H_
++#define RPMSG_CONFIG_H_
++
++#define RL_MS_PER_INTERVAL (1U)
++#define RL_ALLOW_CUSTOM_SHMEM_CONFIG (0)
++#define RL_BUFFER_PAYLOAD_SIZE (496U)
++#define RL_BUFFER_COUNT (256U)
++#define RL_API_HAS_ZEROCOPY (1)
++#define RL_USE_STATIC_API (1)
++#define RL_CLEAR_USED_BUFFERS (0)
++#define RL_USE_DCACHE (0)
++#define RL_USE_MCMGR_IPC_ISR_HANDLER (0)
++#define RL_USE_ENVIRONMENT_CONTEXT (0)
++#define RL_DEBUG_CHECK_BUFFERS (0)
++#define RL_ALLOW_CONSUMED_BUFFERS_NOTIFICATION (1)
++
++#define RL_ASSERT(x)  \
++    do                \
++    {                 \
++        if (!(x))     \
++            while (1) \
++                ;     \
++    } while (0)
++
++#endif /* RPMSG_CONFIG_H_ */
+diff --git a/source/fsl_mu.h b/source/fsl_mu.h
+new file mode 100644
+index 0000000..f7f5b6d
+--- /dev/null
++++ b/source/fsl_mu.h
+@@ -0,0 +1,74 @@
++/*
++ * Minimal i.MX93 MU shim for RPMsg-Lite.
++ *
++ * MCUX SDK v25.09 ships a generic drivers/mu/fsl_mu.h that references
++ * pre-split MU register macros not present in the i.MX93 PERI_MU header.
++ * RPMsg-Lite's imx93_m33 platform only needs the small API surface below.
++ */
++
++#ifndef FSL_MU_H_
++#define FSL_MU_H_
++
++#include <stdint.h>
++#include "fsl_device_registers.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum
++{
++    kMU_Rx0FullFlag = MU_RSR_RF0_MASK,
++    kMU_Rx0FullInterruptEnable = MU_RCR_RIE0_MASK,
++};
++
++static inline uint32_t MU_ChannelMask(uint32_t channel)
++{
++    return 1UL << channel;
++}
++
++static inline void MU_Init(MU_Type *base)
++{
++    (void)base;
++}
++
++static inline void MU_Deinit(MU_Type *base)
++{
++    (void)base;
++}
++
++static inline uint32_t MU_GetStatusFlags(MU_Type *base)
++{
++    return base->RSR;
++}
++
++static inline void MU_EnableInterrupts(MU_Type *base, uint32_t mask)
++{
++    base->RCR |= mask;
++}
++
++static inline void MU_DisableInterrupts(MU_Type *base, uint32_t mask)
++{
++    base->RCR &= ~mask;
++}
++
++static inline void MU_SendMsg(MU_Type *base, uint32_t channel, uint32_t msg)
++{
++    uint32_t mask = MU_ChannelMask(channel);
++
++    while ((base->TSR & mask) == 0U)
++    {
++    }
++    base->TR[channel] = msg;
++}
++
++static inline uint32_t MU_ReceiveMsgNonBlocking(MU_Type *base, uint32_t channel)
++{
++    return base->RR[channel];
++}
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* FSL_MU_H_ */

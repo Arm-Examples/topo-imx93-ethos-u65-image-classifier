@@ -16,7 +16,6 @@ ENV PYTHONPATH=/opt/python-deps
 COPY --from=web-deps /python-deps /opt/python-deps
 COPY --from=web-deps /imagenet_classes.txt /opt/mv2-imx93/imagenet_classes.txt
 COPY --from=pte_artifacts /artifacts/mv2_ethosu65_256.pte /opt/mv2-imx93/mv2_ethosu65_256.pte
-COPY --from=runner_artifacts /artifacts/executorch_runner_cm33.elf /opt/mv2-imx93/executorch_runner_cm33.elf
 COPY app/src/app.py .
 COPY app/src/templates/ templates/
 COPY app/src/static/ static/

@@ -15,15 +15,31 @@ services:
       dockerfile: Dockerfile
       target: runner-artifacts
 
+  cm33-runner:
+    platform: linux/arm64
+    build:
+      context: containers/executorch
+      dockerfile: Dockerfile
+      target: runner-runtime
+    runtime: io.containerd.remoteproc.v1
+    annotations:
+      remoteproc.name: ${REMOTEPROC:-imx-rproc}
+
   webapp:
     platform: linux/arm64
     extends:
       file: app/compose.yaml
       service: webapp
+    depends_on:
+      - cm33-runner
 
 x-topo:
   name: "i.MX93 ExecuTorch runner"
-  description: "Runs a Cortex-A web application that triggers the CM33 ExecuTorch runner through remoteproc and displays the inference trace."
+  description: "Runs a Cortex-A web application that sends image inference commands to a resident CM33 ExecuTorch runner over RPMsg."
   features:
-  - "remoteproc-runtime"
-  args: {}
+    - "remoteproc-runtime"
+  args:
+    REMOTEPROC:
+      description: The remoteproc device name used by the optional CM33 runner service.
+      required: false
+      default: imx-rproc

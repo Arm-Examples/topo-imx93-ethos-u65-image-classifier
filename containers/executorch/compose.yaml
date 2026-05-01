@@ -41,6 +41,16 @@ services:
       - ./patches:/usr/local/share/mv2-imx93-patches:ro
     command: ["/usr/local/bin/build-runner.sh"]
 
+  cm33-runner:
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner-runtime
+    runtime: io.containerd.remoteproc.v1
+    annotations:
+      remoteproc.name: ${REMOTEPROC:-imx-rproc}
+
 volumes:
   executorch:
   executorch-build:

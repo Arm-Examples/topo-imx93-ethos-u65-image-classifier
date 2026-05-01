@@ -129,6 +129,7 @@ RUN west init \
         mcu-sdk-examples \
         mcu-sdk-components \
         mcux-devices-imx \
+        rpmsg-lite \
         mcux-sdk-middleware-eiq \
         mcux-sdk-middleware-tensorflow \
         mcux-sdk-middleware-mpp && \
@@ -160,3 +161,10 @@ RUN /usr/local/bin/build-runner.sh /artifacts
 FROM busybox:1.36 AS runner-artifacts
 
 COPY --from=runner-builder /artifacts/executorch_runner_cm33.elf /artifacts/executorch_runner_cm33.elf
+
+
+FROM scratch AS runner-runtime
+
+COPY --from=runner-builder /artifacts/executorch_runner_cm33.elf /executorch_runner_cm33.elf
+
+ENTRYPOINT ["/executorch_runner_cm33.elf"]
