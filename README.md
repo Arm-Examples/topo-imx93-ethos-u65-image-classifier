@@ -127,6 +127,28 @@ Deploy the project:
 topo deploy --target root@<target>
 ```
 
+The deploy build imports builder cache layers from GHCR by default:
+
+```text
+ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:24.04
+ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:24.04
+```
+
+For private packages, log in before deploying:
+
+```bash
+docker login ghcr.io -u <github-user>
+topo deploy --target root@<target>
+```
+
+Override the cache image tags when needed:
+
+```bash
+EXECUTORCH_BASE_CACHE_IMAGE=ghcr.io/<owner>/topo-imx93-npu-deployment/executorch-base:<tag> \
+IMX93_RUNNER_BUILD_CACHE_IMAGE=ghcr.io/<owner>/topo-imx93-npu-deployment/imx93-runner-build:<tag> \
+topo deploy --target root@<target>
+```
+
 The first build can take a while because it builds both generated artifacts:
 
 * `mv2_ethosu65_256.pte`: the quantized MobileNetV2 ExecuTorch program for
