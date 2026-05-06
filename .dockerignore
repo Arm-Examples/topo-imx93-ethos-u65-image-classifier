@@ -9,5 +9,6 @@
 !containers/executorch/build-runner.sh
 !containers/executorch/docker-entrypoint.sh
 !containers/executorch/export_mv2_imx93.py
+!containers/executorch/visualize_pte.py
 !containers/executorch/patches/
 !containers/executorch/patches/**

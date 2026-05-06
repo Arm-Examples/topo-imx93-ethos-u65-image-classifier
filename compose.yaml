@@ -9,6 +9,20 @@ services:
       cache_from:
         - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
 
+  model-explorer:
+    platform: linux/arm64
+    build:
+      context: containers/executorch
+      dockerfile: Dockerfile
+      target: pte-model-explorer
+      args:
+        VISUALIZE_PTE_MODEL: ${VISUALIZE_PTE_MODEL:-NO}
+      cache_from:
+        - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
+    ports:
+      - "${MODEL_EXPLORER_PORT:-8080}:8080"
+    restart: unless-stopped
+
   runner-artifacts:
     platform: linux/arm64
     scale: 0
@@ -53,6 +67,11 @@ x-topo:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
       required: false
       default: ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04
+    VISUALIZE_PTE_MODEL:
+      description: Set to `yes` to start a Model Explorer web interface for the compiled ExecuTorch `.pte` model.
+      required: false
+      default: "NO"
+      example: "yes"
     IMX93_RUNNER_BUILD_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the CM33 runner build.
       required: false

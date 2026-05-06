@@ -136,8 +136,19 @@ topo install remoteproc-runtime --target <user@hostname>
 
 ### Clone the project using `topo`
 
+The clone step accepts the following optional argument:
+
+* `VISUALIZE_PTE_MODEL`: set to `yes` to include a Model Explorer web interface
+  for the compiled ExecuTorch `.pte` model. The default is `NO`.
+
 ```bash
 topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git
+```
+
+To enable `.pte` visualization while cloning:
+
+```bash
+topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git VISUALIZE_PTE_MODEL=yes
 ```
 
 ### Build and deploy the project
@@ -175,6 +186,15 @@ The page shows:
 * Board prerequisite checks.
 * Inference checks.
 * Top-1 and top-5 ImageNet classification results.
+
+If `VISUALIZE_PTE_MODEL=yes` was set during `topo clone`, Model Explorer is
+also published on the URL below with the compiled `.pte` model preloaded. The
+Ethos-U delegate subgraphs are visualized from the exported intermediate TOSA
+files generated alongside the `.pte`.
+
+```text
+http://<target-ip>:8080
+```
 
 ## How to develop
 

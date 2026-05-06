@@ -86,6 +86,27 @@ FROM busybox:1.36 AS pte-artifacts
 COPY --from=pte-builder /workspace/build/mv2-imx93/mv2_ethosu65_256.pte /artifacts/mv2_ethosu65_256.pte
 
 
+FROM python:3.12-slim AS pte-model-explorer
+
+ARG VISUALIZE_PTE_MODEL=NO
+ENV VISUALIZE_PTE_MODEL=${VISUALIZE_PTE_MODEL}
+ENV MODEL_DIR=/models/mv2-imx93
+ENV MODEL_EXPLORER_HOST=0.0.0.0
+ENV MODEL_EXPLORER_PORT=8080
+
+RUN case "${VISUALIZE_PTE_MODEL}" in \
+        yes|YES|y|Y|true|TRUE|1|on|ON) \
+            pip install --no-cache-dir pte-adapter-model-explorer==0.0.2 ;; \
+    esac
+
+COPY --from=pte-builder /workspace/build/mv2-imx93 /models/mv2-imx93
+COPY visualize_pte.py /usr/local/bin/visualize_pte.py
+
+EXPOSE 8080
+
+CMD ["python", "/usr/local/bin/visualize_pte.py"]
+
+
 # CM33 runner environment and firmware artifact pipeline.
 FROM build-base AS runner-base
 

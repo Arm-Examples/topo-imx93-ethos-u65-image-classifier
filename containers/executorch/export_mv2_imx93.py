@@ -40,7 +40,7 @@ def main() -> None:
         system_config="Ethos_U65_High_End",
         memory_mode="Shared_Sram",
         config="Arm/vela.ini",
-        enable_debug_mode=None,
+        enable_debug_mode="tosa",
         direct_drive=False,
         intermediates=str(intermediates_dir),
         strict_export=False,
