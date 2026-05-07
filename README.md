@@ -26,8 +26,10 @@ It demonstrates:
 ## Requirements
 
 * A FRDM i.MX 93 board running Linux, with SSH root access and Docker installed.
+* Host tools for the device-tree setup helper: `ssh`, `scp`, `dtc`, and
+  `python3`.
 * A one-time device-tree update that reserves the Ethos-U and model memory
-  ranges described below.
+  ranges. This repository includes `patch_device_tree.py` to apply it.
 * ~25GB free disk space and network access for the first build. The
   build downloads ExecuTorch, the Arm GNU toolchain, MCUX SDK components,
   RPMsg-Lite, and runner sources.
@@ -35,77 +37,30 @@ It demonstrates:
 ## FRDM i.MX 93 setup
 
 Before deploying, update the board device tree so Linux reserves the memory used
-by Ethos-U65 and by the ExecuTorch model/input buffers.
-
-Dump the live device tree from the target:
-
-```bash
-mkdir -p devicetree
-ssh root@<target> 'cat /sys/firmware/fdt' > devicetree/live.dtb
-dtc -I dtb -O dts -o devicetree/live.dts devicetree/live.dtb
-```
-
-Edit `devicetree/live.dts`.
-
-Under `remoteproc-cm33`, add the CM33 power domain if it is not already
-present:
-
-```dts
-power-domains = <0x61>;
-```
-
-Under `reserved-memory`, add the model memory range:
-
-```dts
-model@c0000000 {
-	reg = <0x00 0xc0000000 0x00 0x400000>;
-	no-map;
-};
-```
-
-Update the Ethos-U reserved-memory node so it is reserved and not reusable:
-
-```dts
-ethosu_region@A8000000 {
-	compatible = "shared-dma-pool";
-	reg = <0x00 0xa8000000 0x00 0x8000000>;
-	no-map;
-	phandle = <0x60>;
-};
-```
-
-Add `iomem=relaxed` to `chosen.bootargs`. For example:
-
-```dts
-bootargs = "clk-imx93.mcore_booted console=ttyLP0,115200 earlycon root=/dev/mmcblk1p2 rootwait rw iomem=relaxed";
-```
-
-Build the patched DTB:
+by Ethos-U65 and by the ExecuTorch model/input buffers. Run the Python helper
+from this repository on your host machine:
 
 ```bash
-dtc -I dts -O dtb -o devicetree/patched.dtb devicetree/live.dts
+python3 patch_device_tree.py root@<target>
 ```
 
-Copy it to the board:
+The helper fetches the live device tree over SSH, applies the required changes,
+builds a patched DTB, and then asks for confirmation before:
 
-```bash
-scp devicetree/patched.dtb root@<target>:/tmp/patched.dtb
+* changing the board's boot DTB
+* running `sync` on the board
+* rebooting the board
+
+By default it installs to:
+
+```text
+/run/media/boot-mmcblk1p1/imx93-11x11-frdm.dtb
 ```
 
-Install it on the board. Adjust the boot partition path if your image uses a
-different one:
+If your image uses a different boot partition path, pass it explicitly:
 
 ```bash
-ssh root@<target>
-
-cp /run/media/boot-mmcblk1p1/imx93-11x11-frdm.dtb \
-   /run/media/boot-mmcblk1p1/imx93-11x11-frdm.dtb.bak
-
-cp /tmp/patched.dtb \
-   /run/media/boot-mmcblk1p1/imx93-11x11-frdm.dtb
-
-sync
-reboot
+python3 patch_device_tree.py root@<target> --boot-dtb /path/to/imx93-11x11-frdm.dtb
 ```
 
 ## Usage
