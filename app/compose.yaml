@@ -1,0 +1,17 @@
+services:
+  webapp:
+    platform: linux/arm64
+    build:
+      context: ..
+      dockerfile: app/Dockerfile
+      additional_contexts:
+        pte_artifacts: service:pte-artifacts
+        runner_artifacts: service:runner-artifacts
+    privileged: true
+    ports:
+      - "3001:3000"
+    volumes:
+      - /sys:/sys
+      - /lib/firmware:/lib/firmware
+      - /dev/mem:/dev/mem
+    restart: unless-stopped
