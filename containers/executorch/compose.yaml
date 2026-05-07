@@ -60,7 +60,7 @@ services:
         - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
     runtime: io.containerd.remoteproc.v1
     annotations:
-      remoteproc.name: ${REMOTEPROC:-imx-rproc}
+      remoteproc.name: imx-rproc
 
 volumes:
   executorch:

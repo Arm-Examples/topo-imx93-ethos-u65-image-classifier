@@ -11,37 +11,37 @@
       <header class="command-bar">
         <div>
           <p class="eyebrow">FRDM-IMX93 / CM33 / ETHOS-U</p>
-          <h1>MobileNetV2 classifier on the Edge</h1>
+          <h1>MobileNetV2 Edge Classifier</h1>
         </div>
       </header>
 
       <section class="panel input-panel">
-        <div class="panel-title">Image Input</div>
+        <div class="panel-title">Image</div>
         <div class="image-input">
           <canvas id="preview" width="224" height="224"></canvas>
           <div class="image-controls">
             <label class="file-picker">
-              <span>Select Image</span>
+              <span>Select</span>
               <input id="image-file" type="file" accept="image/*">
             </label>
             <button id="run-button" type="button" disabled>Classify</button>
           </div>
-          <div id="image-status" class="image-status">No image selected</div>
+          <div id="image-status" class="image-status">No image</div>
         </div>
       </section>
 
       <section class="panel classification-panel">
-        <div class="panel-title">Classification</div>
-        <div id="classification" class="classification">Awaiting image inference</div>
+        <div class="panel-title">Result</div>
+        <div id="classification" class="classification">Awaiting inference</div>
       </section>
 
       <section class="panel">
-        <div class="panel-title">Board Checks</div>
+        <div class="panel-title">Board</div>
         <div id="prerequisites" class="checks"></div>
       </section>
 
       <section class="panel">
-        <div class="panel-title">Inference Checks</div>
+        <div class="panel-title">Inference</div>
         <div id="checks" class="checks"></div>
       </section>
 
@@ -51,91 +51,76 @@
           <pre id="summary"></pre>
         </details>
       </section>
-
-      <section class="panel terminal-panel collapsible-panel">
-        <details>
-          <summary class="panel-title">Trace</summary>
-          <pre id="trace"></pre>
-        </details>
-      </section>
     </main>
 
     <script>
-      const button = document.getElementById("run-button");
-      const checks = document.getElementById("checks");
-      const prerequisites = document.getElementById("prerequisites");
-      const summary = document.getElementById("summary");
-      const trace = document.getElementById("trace");
-      const imageFile = document.getElementById("image-file");
-      const preview = document.getElementById("preview");
-      const imageStatus = document.getElementById("image-status");
-      const classification = document.getElementById("classification");
-      const inputBytes = 602112;
+      const $ = (id) => document.getElementById(id);
+      const button = $("run-button");
+      const checks = $("checks");
+      const prerequisites = $("prerequisites");
+      const summary = $("summary");
+      const imageFile = $("image-file");
+      const preview = $("preview");
+      const imageStatus = $("image-status");
+      const classification = $("classification");
+      const size = 224;
+      const inputBytes = 3 * size * size * Float32Array.BYTES_PER_ELEMENT;
       let tensorBytes = null;
 
+      function div(className, text) {
+        const item = document.createElement("div");
+        item.className = className;
+        item.textContent = text;
+        return item;
+      }
+
       function renderChecks(container, items) {
-        container.innerHTML = "";
-        for (const check of items || []) {
-          const item = document.createElement("div");
-          item.className = `check ${check.ok ? "pass" : "fail"}`;
-          item.textContent = `${check.ok ? "PASS" : "FAIL"} ${check.label}`;
-          container.appendChild(item);
-        }
+        const rows = (items || []).map((check) =>
+          div(`check ${check.ok ? "pass" : "fail"}`, `${check.ok ? "PASS" : "FAIL"} ${check.label}`)
+        );
+        container.replaceChildren(...rows);
       }
 
       function render(data) {
         renderChecks(checks, data.checks);
-        renderChecks(prerequisites, data.prerequisites ? data.prerequisites.checks : []);
-
-        if (data.errors && data.errors.length) {
-          summary.textContent = data.errors.join("\n") + "\n\n" + (data.summary || "");
-        } else {
-          summary.textContent = data.summary || "";
-        }
-        trace.textContent = data.trace || "";
+        renderChecks(prerequisites, data.prerequisites?.checks);
+        summary.textContent = [data.errors?.join("\n"), data.summary].filter(Boolean).join("\n\n");
         renderClassification(data.classification, data.ok);
       }
 
       function renderClassification(item, ok = true) {
-        classification.innerHTML = "";
+        classification.replaceChildren();
         if (!ok) {
-          const failure = document.createElement("div");
-          failure.className = "classification-failure";
-          failure.textContent = "FAIL";
-          classification.appendChild(failure);
+          classification.appendChild(div("classification-failure", "FAIL"));
         }
         if (!item) {
           if (ok) {
-            classification.textContent = "No classification emitted";
+            classification.textContent = "No result";
           }
           return;
         }
-        const rows = item.top5 || [item];
-        for (const [rank, row] of rows.entries()) {
-          const line = document.createElement("div");
-          line.className = rank === 0 ? "class-row top" : "class-row";
-          line.textContent = `${rank + 1}. ${row.label}  class=${row.index}  score=${row.score.toFixed(5)}`;
-          classification.appendChild(line);
-        }
+        classification.append(...(item.top5 || [item]).map((row, rank) =>
+          div(rank ? "class-row" : "class-row top", `${rank + 1}. ${row.label}  class=${row.index}  score=${row.score.toFixed(5)}`)
+        ));
       }
 
       async function preprocessImage(file) {
         const bitmap = await createImageBitmap(file);
         const ctx = preview.getContext("2d", { willReadFrequently: true });
         const scale = 256 / Math.min(bitmap.width, bitmap.height);
-        const cropWidth = 224 / scale;
-        const cropHeight = 224 / scale;
+        const cropWidth = size / scale;
+        const cropHeight = size / scale;
         const sx = (bitmap.width - cropWidth) / 2;
         const sy = (bitmap.height - cropHeight) / 2;
 
-        ctx.clearRect(0, 0, 224, 224);
-        ctx.drawImage(bitmap, sx, sy, cropWidth, cropHeight, 0, 0, 224, 224);
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(bitmap, sx, sy, cropWidth, cropHeight, 0, 0, size, size);
 
-        const pixels = ctx.getImageData(0, 0, 224, 224).data;
-        const tensor = new Float32Array(3 * 224 * 224);
+        const pixels = ctx.getImageData(0, 0, size, size).data;
+        const tensor = new Float32Array(3 * size * size);
         const mean = [0.485, 0.456, 0.406];
         const std = [0.229, 0.224, 0.225];
-        const plane = 224 * 224;
+        const plane = size * size;
         for (let i = 0; i < plane; i += 1) {
           tensor[i] = (pixels[i * 4] / 255 - mean[0]) / std[0];
           tensor[plane + i] = (pixels[i * 4 + 1] / 255 - mean[1]) / std[1];
@@ -146,11 +131,11 @@
 
       async function runInference() {
         if (!tensorBytes || tensorBytes.byteLength !== inputBytes) {
-          imageStatus.textContent = "Select an image first";
+          imageStatus.textContent = "Select an image";
           return;
         }
         button.disabled = true;
-        classification.textContent = "Running classification...";
+        classification.textContent = "Running...";
         try {
           const response = await fetch("/api/run-image", {
             method: "POST",
@@ -160,7 +145,7 @@
           const data = await response.json();
           render(data);
         } catch (error) {
-          render({ ok: false, checks: [], errors: [String(error)], summary: "", trace: "" });
+          render({ ok: false, checks: [], errors: [String(error)], summary: "" });
         } finally {
           button.disabled = false;
         }
@@ -168,9 +153,7 @@
 
       async function refreshPrerequisites() {
         try {
-          const response = await fetch("/api/prerequisites");
-          const data = await response.json();
-          renderChecks(prerequisites, data.checks);
+          renderChecks(prerequisites, (await (await fetch("/api/prerequisites")).json()).checks);
         } catch (_) {
         }
       }
@@ -180,14 +163,14 @@
         if (!file) {
           tensorBytes = null;
           button.disabled = true;
-          imageStatus.textContent = "No image selected";
+          imageStatus.textContent = "No image";
           return;
         }
         button.disabled = true;
-        imageStatus.textContent = "Preparing image...";
+        imageStatus.textContent = "Preparing...";
         try {
           tensorBytes = await preprocessImage(file);
-          imageStatus.textContent = `${file.name} prepared as 224x224 float32 NCHW`;
+          imageStatus.textContent = `${file.name} ready (${size}x${size} NCHW)`;
           button.disabled = false;
         } catch (error) {
           tensorBytes = null;

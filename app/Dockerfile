@@ -1,7 +1,5 @@
 FROM --platform=$BUILDPLATFORM python:3.12-slim AS web-deps
 
-ADD https://raw.githubusercontent.com/pytorch/hub/master/imagenet_classes.txt /imagenet_classes.txt
-
 RUN pip install --no-cache-dir --target /python-deps flask==3.0.3 && \
     find /python-deps -name '*.so' -delete
 
@@ -14,7 +12,8 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/opt/python-deps
 
 COPY --from=web-deps /python-deps /opt/python-deps
-COPY --from=web-deps /imagenet_classes.txt /opt/mv2-imx93/imagenet_classes.txt
+# taken from https://raw.githubusercontent.com/pytorch/hub/c7895df70c7767403e36f82786d6b611b7984557/imagenet_classes.txt
+COPY app/src/data/imagenet_classes.txt /opt/mv2-imx93/imagenet_classes.txt
 COPY --from=pte_artifacts /artifacts/mv2_ethosu65_256.pte /opt/mv2-imx93/mv2_ethosu65_256.pte
 COPY app/src/app.py .
 COPY app/src/templates/ templates/

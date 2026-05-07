@@ -32,9 +32,9 @@ It demonstrates:
   runner sources.
 
 The CM33 runner is deployed as a remoteproc container. The web app container
-runs privileged and mounts `/sys`, `/dev`, and `/dev/mem` from the target so it
-can stage buffers in reserved memory, inspect remoteproc state, and open the
-RPMsg TTY device exposed by the CM33 firmware.
+runs privileged and mounts `/sys` and `/dev` from the target so it can stage
+buffers through `/dev/mem`, inspect remoteproc state, and open the RPMsg TTY
+device exposed by the CM33 firmware.
 
 ## Board Setup
 
@@ -145,8 +145,6 @@ topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git
 The deploy build imports builder cache layers from GHCR by default:
 
 ```bash
-export EXECUTORCH_BASE_CACHE_IMAGE=ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:<tag>
-export IMX93_RUNNER_BUILD_CACHE_IMAGE=ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:<tag> 
 cd topo-imx93-npu-deployment
 topo deploy --target <user@hostname>
 ```
@@ -227,7 +225,7 @@ the Arm partitioner, and saves the `.pte` file. Keep the output filename as
 `mv2_ethosu65_256.pte` for the smallest change, because `app/Dockerfile` copies
 that artifact into the web app image as
 `/opt/mv2-imx93/mv2_ethosu65_256.pte`. If you rename it, update both the copy in
-`app/Dockerfile` and the `PTE_SOURCE` default in `app/src/app.py`.
+`app/Dockerfile` and the `PTE_SOURCE` path in `app/src/app.py`.
 
 For a one-shot rebuild without staying in the shell:
 
@@ -238,7 +236,7 @@ docker compose run --rm --build mv2-build
 
 When iterating, keep the model, web preprocessing, labels, and reserved-memory
 layout aligned. The web UI currently prepares a `224x224` float32 NCHW ImageNet
-tensor, `app/src/app.py` expects `INPUT_SIZE=602112`, and the runner patch maps
+tensor, `app/src/app.py` expects a 602112-byte input, and the runner patch maps
 that input at `ET_INPUT_ADDR=0xC036D000`. If the replacement model changes input
 shape, tensor type, labels, or output format, update the web app and runner
 parsing at the same time.
@@ -253,7 +251,7 @@ topo deploy --target <user@hostname>
 `topo deploy` rebuilds the `pte-artifacts` stage, rebuilds the web app image
 that embeds the `.pte`, and restarts the target services. This keeps the
 iteration loop small: edit the exporter, rebuild the artifact, deploy, then use
-the web page and trace output to validate the result.
+the web page to validate the result.
 
 ### Build a replacement CM33 runner
 
@@ -304,5 +302,5 @@ topo deploy --target <user@hostname>
 The deploy rebuilds the `runner-runtime` image, packages
 `executorch_runner_cm33.elf` as the remoteproc container entrypoint, and restarts
 the CM33 service on the target. During runner iterations, watch the web app
-`Trace` panel and the `CM33:` RPMsg lines; they are the fastest feedback for
-startup, RPMsg, model loading, inference completion, and top-k formatting.
+Analysis panel; it surfaces the `CM33:` RPMsg lines used for completion and
+top-k formatting.

@@ -12,8 +12,4 @@ services:
     volumes:
       - /sys:/sys
       - /dev:/dev
-      - /dev/mem:/dev/mem
-    environment:
-      - RPROC_NAME=${REMOTEPROC:-imx-rproc}
-      - RPMSG_DEVICE=${RPMSG_DEVICE:-/dev/ttyRPMSG0}
     restart: unless-stopped

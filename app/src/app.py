@@ -1,8 +1,6 @@
 import mmap
-import os
 import re
 import select
-import subprocess
 import struct
 import termios
 import time
@@ -13,35 +11,20 @@ from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 
-RPROC_NAME = os.environ.get("RPROC_NAME", "imx-rproc")
-RPROC_ENV = os.environ.get("RPROC")
-TRACE_ENV = os.environ.get("TRACE")
-RPMSG_DEVICE = Path(os.environ.get("RPMSG_DEVICE", "/dev/ttyRPMSG0"))
-PTE_SOURCE = Path(os.environ.get("PTE_SOURCE", "/opt/mv2-imx93/mv2_ethosu65_256.pte"))
-PTE_ADDR = int(os.environ.get("PTE_ADDR", "0xC0000000"), 0)
-INPUT_ADDR = int(os.environ.get("INPUT_ADDR", "0xC036D000"), 0)
-INPUT_SIZE = int(os.environ.get("INPUT_SIZE", "602112"))
-MODEL_REGION_SIZE = int(os.environ.get("MODEL_REGION_SIZE", "0x400000"), 0)
-LABELS_SOURCE = Path(os.environ.get("LABELS_SOURCE", "/opt/mv2-imx93/imagenet_classes.txt"))
-RUN_TIMEOUT_SECONDS = int(os.environ.get("RUN_TIMEOUT_SECONDS", "25"))
-RPROC_TIMEOUT_SECONDS = int(os.environ.get("RPROC_TIMEOUT_SECONDS", "20"))
+RPROC_NAME = "imx-rproc"
+RPMSG_DEVICE = Path("/dev/ttyRPMSG0")
+PTE_SOURCE = Path("/opt/mv2-imx93/mv2_ethosu65_256.pte")
+PTE_ADDR = 0xC0000000
+INPUT_ADDR = 0xC036D000
+INPUT_SIZE = 602112
+MODEL_REGION_SIZE = 0x400000
+LABELS_SOURCE = Path("/opt/mv2-imx93/imagenet_classes.txt")
+RUN_TIMEOUT_SECONDS = 25
+RPROC_TIMEOUT_SECONDS = 20
 EXPECTED_MODEL_REG = bytes.fromhex("00000000c00000000000000000400000")
 EXPECTED_ETHOSU_REG = bytes.fromhex("00000000a80000000000000008000000")
-PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+PAGE_SIZE = mmap.PAGESIZE
 RPMSGTTY_ACTIVATED = False
-
-
-CHECKS = [
-    ("remoteproc active", "remoteproc_active=true"),
-    ("Inference completed", "1 inferences finished"),
-    ("RPMsg completion emitted", "CM33: done status=ok"),
-    ("Top-1 classification emitted", "CM33: top1 index="),
-    ("Top-5 classification emitted", "CM33: top5 index="),
-]
-
-
-def write_text(path: Path, value: str) -> None:
-    path.write_text(f"{value}\n")
 
 
 def read_text(path: Path) -> str:
@@ -59,22 +42,12 @@ def read_bytes(path: Path) -> bytes:
 
 
 def remoteproc_path() -> Path:
-    if RPROC_ENV:
-        return Path(RPROC_ENV)
-
     for candidate in sorted(Path("/sys/class/remoteproc").glob("remoteproc*")):
         name = read_text(candidate / "name").strip()
-        if name == RPROC_NAME or name.startswith(f"{RPROC_NAME}."):
+        if name == RPROC_NAME:
             return candidate
 
-    candidates = sorted(Path("/sys/class/remoteproc").glob("remoteproc*"))
-    return candidates[0] if candidates else Path("/sys/class/remoteproc/remoteproc0")
-
-
-def trace_path() -> Path:
-    if TRACE_ENV:
-        return Path(TRACE_ENV)
-    return Path("/sys/kernel/debug/remoteproc") / remoteproc_path().name / "trace0"
+    return Path("/sys/class/remoteproc/remoteproc0")
 
 
 def remoteproc_state() -> str:
@@ -123,7 +96,7 @@ def check_prerequisites() -> dict:
         },
         {
             "label": f"remoteproc {RPROC_NAME} present",
-            "ok": remoteproc_path().exists(),
+            "ok": read_text(remoteproc_path() / "name").strip() == RPROC_NAME,
         },
         {
             "label": "remoteproc active",
@@ -169,21 +142,6 @@ def check_prerequisites() -> dict:
         "cmdline": cmdline,
         "iomem": iomem,
     }
-
-
-def ensure_debugfs() -> None:
-    if trace_path().exists():
-        return
-    subprocess.run(
-        ["mount", "-t", "debugfs", "none", "/sys/kernel/debug"],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
-def stage_pte() -> int:
-    return write_devmem(PTE_ADDR, PTE_SOURCE.read_bytes())
 
 
 def stage_input(data: bytes) -> int:
@@ -319,24 +277,22 @@ def run_rpmsg_command(command: str) -> str:
     )
 
 
-def start_runner(input_data: bytes | None = None) -> dict:
+def start_runner(input_data: bytes) -> dict:
     wait_for_remoteproc_active()
     prereq = check_prerequisites()
     if not prereq["ok"]:
-        return analyze_trace(
+        return analyze_output(
             f"remoteproc_state={remoteproc_state()}\n"
             f"remoteproc_active={str(remoteproc_active()).lower()}\n",
             ["Board prerequisite check failed"],
             prereq,
         )
 
-    pte_size = stage_pte()
+    pte_size = write_devmem(PTE_ADDR, PTE_SOURCE.read_bytes())
     pte_magic_after_pte = read_devmem(PTE_ADDR + 4, 4)
-    input_size = stage_input(input_data) if input_data is not None else 0
+    input_size = stage_input(input_data)
     pte_magic_after_input = read_devmem(PTE_ADDR + 4, 4)
     rpmsg_output = run_rpmsg_command("RUN\n")
-    ensure_debugfs()
-    trace = read_text(trace_path())
 
     state = remoteproc_state()
     combined = (
@@ -349,29 +305,21 @@ def start_runner(input_data: bytes | None = None) -> dict:
         f"staged_input_bytes={input_size}\n"
         f"staged_input_addr=0x{INPUT_ADDR:x}\n"
         f"{rpmsg_output}"
-        f"{trace}"
     )
-    return analyze_trace(combined, [], prereq)
-
-
-def labels() -> list[str]:
-    try:
-        return [line.strip() for line in LABELS_SOURCE.read_text().splitlines()]
-    except FileNotFoundError:
-        return []
+    return analyze_output(combined, [], prereq)
 
 
 def raw_float(raw: int) -> float:
     return struct.unpack("<f", struct.pack("<I", raw & 0xFFFFFFFF))[0]
 
 
-def classification_from_trace(trace: str) -> dict | None:
-    match = re.search(r"CM33: top1 index=(\d+) score_raw=(-?\d+)", trace)
+def classification_from_output(output: str) -> dict | None:
+    match = re.search(r"CM33: top1 index=(\d+) score_raw=(-?\d+)", output)
     if not match:
         return None
     index = int(match.group(1))
     raw = int(match.group(2))
-    names = labels()
+    names = [line.strip() for line in LABELS_SOURCE.read_text().splitlines()]
     label = names[index] if 0 <= index < len(names) else f"class {index}"
     result = {
         "index": index,
@@ -381,7 +329,7 @@ def classification_from_trace(trace: str) -> dict | None:
 
     top5 = re.search(
         r"CM33: top5 index=([0-9,]+) score_raw=([-0-9,]+)",
-        trace,
+        output,
     )
     if top5:
         top_indices = [int(item) for item in top5.group(1).split(",")]
@@ -397,14 +345,20 @@ def classification_from_trace(trace: str) -> dict | None:
     return result
 
 
-def analyze_trace(
-    trace: str,
+def analyze_output(
+    output: str,
     errors: list[str] | None = None,
     prereq: dict | None = None,
 ) -> dict:
     checks = [
-        {"label": label, "needle": needle, "ok": needle in trace}
-        for label, needle in CHECKS
+        ("remoteproc active", "remoteproc_active=true"),
+        ("RPMsg completion emitted", "CM33: done status=ok"),
+        ("Top-1 classification emitted", "CM33: top1 index="),
+        ("Top-5 classification emitted", "CM33: top5 index="),
+    ]
+    checks = [
+        {"label": label, "needle": needle, "ok": needle in output}
+        for label, needle in checks
     ]
     interesting_lines = []
     prefixes = (
@@ -412,13 +366,9 @@ def analyze_trace(
         "remoteproc_active=",
         "staged_pte_",
         "staged_input_",
-        "I: Test Case",
-        "I [arm_executor_runner.cpp:",
         "CM33:",
-        "  Output[",
-        "    [",
     )
-    for line in trace.splitlines():
+    for line in output.splitlines():
         if line.startswith(prefixes):
             interesting_lines.append(line)
 
@@ -429,9 +379,8 @@ def analyze_trace(
         "prerequisites": prereq,
         "checks": checks,
         "summary": "\n".join(interesting_lines),
-        "trace": trace,
         "errors": errors or [],
-        "classification": classification_from_trace(trace),
+        "classification": classification_from_output(output),
     }
 
 
@@ -440,49 +389,18 @@ def index():
     return render_template("index.html")
 
 
-@app.post("/api/run")
-def run_inference():
-    try:
-        return jsonify(start_runner())
-    except Exception as exc:
-        ensure_debugfs()
-        trace = read_text(trace_path())
-        return jsonify(
-            analyze_trace(
-                f"remoteproc_state={remoteproc_state()}\n"
-                f"remoteproc_active={str(remoteproc_active()).lower()}\n"
-                f"{trace}",
-                [f"{type(exc).__name__}: {exc}"],
-            )
-        ), 500
-
-
 @app.post("/api/run-image")
 def run_image_inference():
     try:
         return jsonify(start_runner(request.get_data()))
     except Exception as exc:
-        ensure_debugfs()
-        trace = read_text(trace_path())
         return jsonify(
-            analyze_trace(
+            analyze_output(
                 f"remoteproc_state={remoteproc_state()}\n"
-                f"remoteproc_active={str(remoteproc_active()).lower()}\n"
-                f"{trace}",
+                f"remoteproc_active={str(remoteproc_active()).lower()}\n",
                 [f"{type(exc).__name__}: {exc}"],
             )
         ), 500
-
-
-@app.get("/api/trace")
-def get_trace():
-    ensure_debugfs()
-    trace = (
-        f"remoteproc_state={remoteproc_state()}\n"
-        f"remoteproc_active={str(remoteproc_active()).lower()}\n"
-        f"{read_text(trace_path())}"
-    )
-    return jsonify(analyze_trace(trace))
 
 
 @app.get("/api/prerequisites")

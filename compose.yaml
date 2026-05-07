@@ -29,7 +29,7 @@ services:
         - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
     runtime: io.containerd.remoteproc.v1
     annotations:
-      remoteproc.name: ${REMOTEPROC:-imx-rproc}
+      remoteproc.name: imx-rproc
 
   webapp:
     platform: linux/arm64
@@ -45,10 +45,6 @@ x-topo:
   features:
     - "remoteproc-runtime"
   args:
-    REMOTEPROC:
-      description: The remoteproc device name used by the optional CM33 runner service.
-      required: false
-      default: imx-rproc
     EXECUTORCH_BASE_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
       required: false
