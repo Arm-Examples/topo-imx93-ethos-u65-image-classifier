@@ -5,17 +5,19 @@
 
 This project deploys a web application to the Cortex-A side of an i.MX93 board.
 The web app accepts an image, prepares it as a MobileNetV2 input tensor, writes
-the tensor and ExecuTorch program into reserved physical memory, starts a CM33
-firmware runner with Linux remoteproc, and displays the classification results
-reported by the CM33 trace buffer.
+the tensor and ExecuTorch program into reserved physical memory, sends a `RUN`
+command to a resident CM33 firmware runner over RPMsg, and displays the
+classification results returned by the CM33 service.
 
 It demonstrates:
 
 * Building an ExecuTorch `.pte` program for MobileNetV2 and Ethos-U65.
 * Building a CM33 ExecuTorch runner firmware image.
+* Packaging the CM33 runner as a `remoteproc-runtime` container image.
 * Sharing model and input buffers between Linux and the Cortex-M core through
   reserved memory.
-* Starting the Cortex-M firmware from a container using remoteproc.
+* Starting the Cortex-M firmware through `remoteproc-runtime`.
+* Sending inference commands and receiving classification results over RPMsg.
 * Displaying top-1 and top-5 ImageNet classifications in a browser.
 
 ## Requirements
@@ -26,11 +28,13 @@ It demonstrates:
   ranges described below.
 * [topo](https://github.com/arm/topo) installed on the development machine.
 * Enough disk space and network access for the first build. The build downloads
-  ExecuTorch, the Arm GNU toolchain, MCUX SDK components, and runner sources.
+  ExecuTorch, the Arm GNU toolchain, MCUX SDK components, RPMsg-Lite, and
+  runner sources.
 
-The container runs privileged and mounts `/sys`, `/lib/firmware`, and `/dev/mem`
-from the target. This is required so the web app can install the CM33 firmware,
-stage buffers in reserved memory, and control remoteproc.
+The CM33 runner is deployed as a remoteproc container. The web app container
+runs privileged and mounts `/sys`, `/dev`, and `/dev/mem` from the target so it
+can stage buffers in reserved memory, inspect remoteproc state, and open the
+RPMsg TTY device exposed by the CM33 firmware.
 
 ## Board Setup
 
@@ -128,7 +132,11 @@ The first build can take a while because it builds both generated artifacts:
 * `mv2_ethosu65_256.pte`: the quantized MobileNetV2 ExecuTorch program for
   Ethos-U65.
 * `executorch_runner_cm33.elf`: the CM33 firmware runner patched for image input
-  and top-k trace output.
+  and RPMsg result output.
+
+The CM33 runner is packaged as a `remoteproc-runtime` image. The final image is
+`FROM scratch`, contains only `/executorch_runner_cm33.elf`, and is annotated
+with `remoteproc.name=${REMOTEPROC:-imx-rproc}`.
 
 ## What You Will See
 
@@ -172,13 +180,22 @@ The Flask app receives the tensor at `/api/run-image`, then:
 
 1. Verifies the board prerequisites.
 2. Mounts debugfs if needed.
-3. Copies the CM33 ELF into `/lib/firmware`.
-4. Writes the `.pte` file to physical address `0xC0000000`.
-5. Writes the input tensor to physical address `0xC036D000`.
-6. Stops any existing remoteproc firmware.
-7. Selects and starts `executorch_runner_cm33.elf`.
-8. Polls the remoteproc trace buffer for completion.
-9. Parses `CM33: top1 ...` and `CM33: top5 ...` trace lines.
+3. Writes the `.pte` file to physical address `0xC0000000`.
+4. Writes the input tensor to physical address `0xC036D000`.
+5. Sends `RUN` to the CM33 runner over `/dev/ttyRPMSG0` by default. Before the
+   first command, the web app uses the same activation hack as the i.MX93
+   lightbulb template: it waits for a ttyRPMSG node and writes `PING` to bind
+   the peer. Override `RPMSG_DEVICE` if your board exposes the endpoint through
+   a different `/dev/ttyRPMSG*` node.
+6. Reads `CM33: top1 ...`, `CM33: top5 ...`, and `CM33: done ...` lines from
+   RPMsg.
+7. Parses the top-1 and top-5 result lines.
+
+The CM33 runner initializes remoteproc resources, creates endpoint address `30`,
+announces an NXP-compatible RPMsg TTY endpoint named
+`rpmsg-virtual-tty-channel-1`, then stays resident. It loads the PTE on the first
+`RUN` command and reuses the loaded ExecuTorch method for subsequent images,
+refreshing the input tensor from reserved memory each time.
 
 ## Project Structure
 
@@ -215,6 +232,12 @@ Build only the CM33 runner artifact:
 docker compose build runner-artifacts
 ```
 
+Build the CM33 runner remoteproc-runtime image:
+
+```bash
+docker compose build cm33-runner
+```
+
 Build the web app image:
 
 ```bash
@@ -247,6 +270,25 @@ If remoteproc does not start the firmware, check the remoteproc state and trace
 from the target shell. Also confirm the board has been prepared for Cortex-M
 remoteproc boot according to the board image documentation.
 
+If the web app times out waiting for RPMsg, check that the CM33 runner announced
+its `rpmsg-virtual-tty-channel-1` endpoint and that Linux created a
+`/dev/ttyRPMSG*` device. The web app defaults to `/dev/ttyRPMSG0`, waits up to
+30 seconds for any ttyRPMSG node, writes a `PING` probe, and then
+auto-discovers other `/dev/ttyRPMSG*` nodes. The CM33 firmware uses RPMsg
+endpoint address `30`, but that address is not the same thing as the Linux
+`/dev/ttyRPMSG*` device number. Override `RPMSG_DEVICE` if your board exposes a
+different node.
+
+If the CM33 trace says `RPMsg endpoint 'rpmsg-virtual-tty-channel-1' ready` but no
+`/dev/ttyRPMSG*` node appears, the target kernel has not bound an RPMsg TTY
+driver to the announced endpoint. On the target, check:
+
+```bash
+ls -l /dev/ttyRPMSG* /dev/rpmsg* 2>/dev/null || true
+find /sys/bus/rpmsg/drivers -maxdepth 1 -type l -o -type d | sort
+modprobe rpmsg_tty || modprobe imx_rpmsg_tty || true
+```
+
 If the browser shows no classification, open the `Trace` panel. The web app
 expects the CM33 runner to emit `CM33: top1 index=...` and
-`CM33: top5 index=...` lines.
+`CM33: top5 index=...` lines over RPMsg.
