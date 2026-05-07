@@ -1,0 +1,168 @@
+diff --git a/source/arm_executor_runner.cpp b/source/arm_executor_runner.cpp
+--- a/source/arm_executor_runner.cpp
++++ b/source/arm_executor_runner.cpp
+@@ -105,6 +105,7 @@
+ #include "rpmsg_ns.h"
+ #include "rpmsg_platform.h"
+ #include "rpmsg_env.h"
++#include "fsl_mu.h"
+ 
+ /* Override operator new to detect allocation failures */
+ static void trace_write(const char* buf, size_t len);
+@@ -130,33 +131,49 @@
+-/* UsageFault handler with diagnostic info */
+-void UsageFault_Handler(void) {
+-    volatile uint32_t *sp;
+-    __asm volatile("mrs %0, msp" : "=r"(sp));
+-    uint32_t pc = sp[6];
+-    uint32_t lr = sp[5];
+-    uint32_t cfsr = *(volatile uint32_t *)0xE000ED28;
+-    uint16_t ufsr = (uint16_t)(cfsr >> 16);
+-
+-    extern volatile uint32_t trace_idx;
+-    uint32_t idx = trace_idx;
+-    /* Write a hex dump manually - no snprintf to avoid stack issues */
+-    static const char hex[] = "0123456789abcdef";
+-    static const char msg1[] = "CM33: USAGE FAULT PC=0x";
+-    for (unsigned i = 0; i < sizeof(msg1)-1 && idx < RSC_TRACE_BUF_SIZE-1; i++)
+-        rsc_trace_buf[idx++] = msg1[i];
+-    for (int i = 28; i >= 0 && idx < RSC_TRACE_BUF_SIZE-1; i -= 4)
+-        rsc_trace_buf[idx++] = hex[(pc >> i) & 0xf];
+-    static const char msg2[] = " LR=0x";
+-    for (unsigned i = 0; i < sizeof(msg2)-1 && idx < RSC_TRACE_BUF_SIZE-1; i++)
+-        rsc_trace_buf[idx++] = msg2[i];
+-    for (int i = 28; i >= 0 && idx < RSC_TRACE_BUF_SIZE-1; i -= 4)
+-        rsc_trace_buf[idx++] = hex[(lr >> i) & 0xf];
+-    static const char msg3[] = " UFSR=0x";
+-    for (unsigned i = 0; i < sizeof(msg3)-1 && idx < RSC_TRACE_BUF_SIZE-1; i++)
+-        rsc_trace_buf[idx++] = msg3[i];
+-    for (int i = 12; i >= 0 && idx < RSC_TRACE_BUF_SIZE-1; i -= 4)
+-        rsc_trace_buf[idx++] = hex[(ufsr >> i) & 0xf];
+-    if (idx < RSC_TRACE_BUF_SIZE-1) rsc_trace_buf[idx++] = '\n';
+-    rsc_trace_buf[idx] = '\0';
+-    trace_idx = idx;
+-    while(1) { __NOP(); }
++/* UsageFault: naked wrapper passes the active exception frame to C. */
++__attribute__((naked)) void UsageFault_Handler(void) {
++    __asm volatile(
++        "tst lr, #4\n"
++        "ite eq\n"
++        "mrseq r0, msp\n"
++        "mrsne r0, psp\n"
++        "mov r1, lr\n"
++        "b UsageFault_Handler_C\n"
++    );
++}
++
++void UsageFault_Handler_C(uint32_t *frame, uint32_t exc_return) {
++    uint32_t lr = frame[5];
++    uint32_t pc = frame[6];
++    uint32_t psr = frame[7];
++    uint32_t cfsr = *(volatile uint32_t *)0xE000ED28;
++
++    extern volatile uint32_t trace_idx;
++    uint32_t idx = trace_idx;
++    static const char hex[] = "0123456789abcdef";
++
++    #define UF_WRITE_STR(s) do { \
++        for (unsigned _i = 0; _i < sizeof(s)-1 && idx < RSC_TRACE_BUF_SIZE-1; _i++) \
++            rsc_trace_buf[idx++] = s[_i]; \
++    } while(0)
++    #define UF_WRITE_HEX32(v) do { \
++        for (int _i = 28; _i >= 0 && idx < RSC_TRACE_BUF_SIZE-1; _i -= 4) \
++            rsc_trace_buf[idx++] = hex[((v) >> _i) & 0xf]; \
++    } while(0)
++
++    UF_WRITE_STR("CM33: USAGE FAULT PC=0x");
++    UF_WRITE_HEX32(pc);
++    UF_WRITE_STR(" LR=0x");
++    UF_WRITE_HEX32(lr);
++    UF_WRITE_STR(" XPSR=0x");
++    UF_WRITE_HEX32(psr);
++    UF_WRITE_STR(" CFSR=0x");
++    UF_WRITE_HEX32(cfsr);
++    UF_WRITE_STR(" EXC_RETURN=0x");
++    UF_WRITE_HEX32(exc_return);
++    if (idx < RSC_TRACE_BUF_SIZE-1) rsc_trace_buf[idx++] = '\n';
++    rsc_trace_buf[idx] = '\0';
++    trace_idx = idx;
++    while(1) { __NOP(); }
++
++    #undef UF_WRITE_STR
++    #undef UF_WRITE_HEX32
+ }
+@@ -1520,7 +1549,9 @@ bool rpmsg_service_init(RpmsgService& service) {
+   service.remote_addr = RL_ADDR_ANY;
+   service.command_ready = false;
+   service.command_len = 0;
++  trace_write("CM33: rpmsg init env\n", sizeof("CM33: rpmsg init env\n") - 1);
+   env_init();
++  trace_write("CM33: rpmsg init remote\n", sizeof("CM33: rpmsg init remote\n") - 1);
+   service.instance = rpmsg_lite_remote_init(
+       reinterpret_cast<void*>(kRpmsgShmemBase),
+       kRpmsgLinkId,
+@@ -1528,4 +1558,5 @@ bool rpmsg_service_init(RpmsgService& service) {
+       &service.rpmsg_context);
++  trace_write("CM33: rpmsg init remote done\n", sizeof("CM33: rpmsg init remote done\n") - 1);
+   if (service.instance == nullptr) {
+     ET_LOG(Error, "RPMsg remote init failed");
+     return false;
+@@ -1535,4 +1566,5 @@ bool rpmsg_service_init(RpmsgService& service) {
+ 
++  trace_write("CM33: rpmsg wait link\n", sizeof("CM33: rpmsg wait link\n") - 1);
+   while (0 == rpmsg_lite_wait_for_link_up(service.instance, RL_MS_PER_INTERVAL)) {
+   }
+ 
+@@ -1542,3 +1574,4 @@ bool rpmsg_service_init(RpmsgService& service) {
++  trace_write("CM33: rpmsg create ept\n", sizeof("CM33: rpmsg create ept\n") - 1);
+   service.endpoint = rpmsg_lite_create_ept(
+       service.instance,
+       kRpmsgEndpointAddr,
+@@ -1558,6 +1591,7 @@ bool rpmsg_service_init(RpmsgService& service) {
+     return false;
+   }
+ 
++  trace_write("CM33: rpmsg announce\n", sizeof("CM33: rpmsg announce\n") - 1);
+   int32_t status = rpmsg_ns_announce(
+       service.instance,
+       service.endpoint,
+@@ -1571,6 +1605,7 @@ bool rpmsg_service_init(RpmsgService& service) {
+     return false;
+   }
+ 
++  trace_write("CM33: rpmsg ready\n", sizeof("CM33: rpmsg ready\n") - 1);
+   ET_LOG(Info, "RPMsg endpoint '%s' ready", kRpmsgEndpointName);
+   return true;
+ }
+@@ -1637,6 +1672,9 @@ int main(int argc, const char* argv[]) {
+ 
+ int main(int argc, const char* argv[]) {
+   BOARD_InitHardware();
++  MU_DisableInterrupts(RPMSG_LITE_M33_A55_MU, (uint32_t)kMU_Rx0FullInterruptEnable << RPMSG_MU_CHANNEL);
++  NVIC_ClearPendingIRQ(RPMSG_LITE_M33_A55_MU_IRQn);
++  NVIC_DisableIRQ(RPMSG_LITE_M33_A55_MU_IRQn);
+   copyResourceTable();
+   executorch::runtime::runtime_init();
+   std::vector<std::pair<char*, size_t>> input_buffers;
+@@ -1710,7 +1748,8 @@ int main(int argc, const char* argv[]) {
+ 
+   NVIC_SetPriority(ML_IRQn, 5);
+-  NVIC_EnableIRQ(ML_IRQn);
+-  trace_write("CM33: NPU IRQ enabled\n", 22);
++  NVIC_ClearPendingIRQ(ML_IRQn);
++  NVIC_DisableIRQ(ML_IRQn);
++  trace_write("CM33: NPU IRQ deferred\n", sizeof("CM33: NPU IRQ deferred\n") - 1);
+ 
+   RpmsgService& service = g_rpmsg_service;
+   bool rpmsg_ok = rpmsg_service_init(service);
+@@ -1787,7 +1826,10 @@ int main(int argc, const char* argv[]) {
+ 
+     trace_idx = 0;
+     rsc_trace_buf[0] = '\0';
++    NVIC_ClearPendingIRQ(ML_IRQn);
++    NVIC_EnableIRQ(ML_IRQn);
+     bool model_ok = run_model(ctx, model_pte);
++    NVIC_DisableIRQ(ML_IRQn);
+     ET_LOG(Info, "Model run: %d", model_ok);
+ 
+     if (format_topk_outputs(ctx, result, sizeof(result))) {

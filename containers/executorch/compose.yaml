@@ -47,7 +47,7 @@ services:
     volumes:
       - ../../artifacts/runner:/workspace/runner-output
       - ./build-runner.sh:/usr/local/bin/build-runner.sh:ro
-      - ./patches:/usr/local/share/mv2-imx93-patches:ro
+      - ./patches:/workspace/patches:ro
     command: ["/usr/local/bin/build-runner.sh"]
 
   cm33-runner:
