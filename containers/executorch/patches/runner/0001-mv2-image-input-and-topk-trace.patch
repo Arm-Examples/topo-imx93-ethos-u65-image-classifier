@@ -1,0 +1,72 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0b7ec55..cf2928e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -60,6 +60,8 @@ target_compile_definitions(${MCUX_SDK_PROJECT_NAME} PRIVATE
+     ET_ARM_BAREMETAL_METHOD_ALLOCATOR_POOL_SIZE=0x6000    # 24KB (reduced for stack room)
+     ET_ARM_BAREMETAL_SCRATCH_TEMP_ALLOCATOR_POOL_SIZE=0x200000  # 2MB (MobileNetV2 needs ~1.5MB)
+     ET_MODEL_PTE_ADDR=0xC0000000
++    ET_INPUT_ADDR=0xC036D000
++    ET_INPUT_SIZE=602112
+     ETHOSU_ARCH=u65
+     ETHOSU65=1
+     ARM_MATH_CM33
+diff --git a/source/arm_executor_runner.cpp b/source/arm_executor_runner.cpp
+index 3249e7d..4a2526f 100644
+--- a/source/arm_executor_runner.cpp
++++ b/source/arm_executor_runner.cpp
+@@ -1159,6 +1159,36 @@ void print_outputs(RunnerContext& ctx) {
+             (int)tensor.numel() - limit);
+         if (n > 0) trace_write(buf, n);
+       }
++
++      if (tensor.scalar_type() == ScalarType::Float && tensor.numel() > 0) {
++        const float* values = tensor.const_data_ptr<float>();
++        int top_idx[5] = {-1, -1, -1, -1, -1};
++        float top_val[5] = {-3.402823466e+38F, -3.402823466e+38F, -3.402823466e+38F, -3.402823466e+38F, -3.402823466e+38F};
++        for (int j = 0; j < (int)tensor.numel(); ++j) {
++          float value = values[j];
++          for (int k = 0; k < 5; ++k) {
++            if (value > top_val[k]) {
++              for (int m = 4; m > k; --m) {
++                top_val[m] = top_val[m - 1];
++                top_idx[m] = top_idx[m - 1];
++              }
++              top_val[k] = value;
++              top_idx[k] = j;
++              break;
++            }
++          }
++        }
++        n = snprintf(buf, sizeof(buf), "CM33: top1 index=%d score_raw=%d\n",
++            top_idx[0], *(const int*)&top_val[0]);
++        if (n > 0) trace_write(buf, n);
++        n = snprintf(buf, sizeof(buf),
++            "CM33: top5 index=%d,%d,%d,%d,%d score_raw=%d,%d,%d,%d,%d\n",
++            top_idx[0], top_idx[1], top_idx[2], top_idx[3], top_idx[4],
++            *(const int*)&top_val[0], *(const int*)&top_val[1],
++            *(const int*)&top_val[2], *(const int*)&top_val[3],
++            *(const int*)&top_val[4]);
++        if (n > 0) trace_write(buf, n);
++      }
+     } else {
+       n = snprintf(buf, sizeof(buf), "  Output[%d]: not a tensor\n", i);
+       if (n > 0) trace_write(buf, n);
+@@ -1411,6 +1441,17 @@ int main(int argc, const char* argv[]) {
+   executorch::runtime::runtime_init();
+   std::vector<std::pair<char*, size_t>> input_buffers;
+ 
++#if defined(ET_INPUT_ADDR) && defined(ET_INPUT_SIZE)
++  input_buffers.push_back(std::make_pair(
++      reinterpret_cast<char*>(ET_INPUT_ADDR),
++      static_cast<size_t>(ET_INPUT_SIZE)));
++  ET_LOG(
++      Info,
++      "Using input tensor @ 0x%08lx size %lu",
++      (unsigned long)ET_INPUT_ADDR,
++      (unsigned long)ET_INPUT_SIZE);
++#endif
++
+ #if defined(ET_MODEL_PTE_ADDR)
+   // pte not in a known array but just on a memory/flash address
+   // As we dont know the size we pick something big enough
