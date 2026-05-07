@@ -28,7 +28,7 @@ It demonstrates:
 * A FRDM i.MX 93 board running Linux, with SSH root access and Docker installed.
 * A one-time device-tree update that reserves the Ethos-U and model memory
   ranges described below.
-* ~25GB free disk space disk space and network access for the first build. The
+* ~25GB free disk space and network access for the first build. The
   build downloads ExecuTorch, the Arm GNU toolchain, MCUX SDK components,
   RPMsg-Lite, and runner sources.
 
@@ -46,6 +46,13 @@ dtc -I dtb -O dts -o devicetree/live.dts devicetree/live.dtb
 ```
 
 Edit `devicetree/live.dts`.
+
+Under `remoteproc-cm33`, add the CM33 power domain if it is not already
+present:
+
+```dts
+power-domains = <0x61>;
+```
 
 Under `reserved-memory`, add the model memory range:
 
@@ -103,13 +110,15 @@ reboot
 
 ## Usage
 
-The easiest way to deploy is using `topo`. Install it by following the instructions at [github.com/arm/topo](https://github.com/arm/topo).
+The easiest way to deploy is with `topo`. Install it by following the
+instructions at [github.com/arm/topo](https://github.com/arm/topo).
 
-In the commands below, `<user@hostname>` refers to the SSH address of FRDM i.MX 93 board.
+In the commands below, `<user@hostname>` is the SSH address of the FRDM i.MX 93
+board.
 
 ### Check the target's health using `topo`
 
-Check the target's health and fix any issues if necessary:
+Check the target's health using `topo`'s health and fix any issues if necessary:
 
 ```bash
 topo health --target <user@hostname>
@@ -117,8 +126,9 @@ topo health --target <user@hostname>
 
 ### Install remoteproc-runtime on the target using `topo`
 
-Topo uses [remoteproc-runtime](https://github.com/arm/remoteproc-runtime) to deploy containers to remote processors.
-If it is not already installed, you can install it using topo:
+Topo uses [remoteproc-runtime](https://github.com/arm/remoteproc-runtime) to
+deploy containers to remote processors. If it is not already installed, install
+it with:
 
 ```bash
 topo install remoteproc-runtime --target <user@hostname>
@@ -134,7 +144,8 @@ topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git
 
 ### Build and deploy the project
 
-The deploy build imports builder cache layers from GHCR by default, provided correct permissions are already setup:
+The deploy build imports builder cache layers from GHCR by default when
+permissions are set up:
 
 ```bash
 cd topo-imx93-npu-deployment

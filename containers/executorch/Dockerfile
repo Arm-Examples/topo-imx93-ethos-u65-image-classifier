@@ -148,7 +148,7 @@ RUN git clone https://github.com/fidel-makatia/Executorch_runner_cm33.git /opt/E
     git checkout ffc85e25a421e07b30e92c30c69b9cdccfdd6b92
 
 COPY build-runner.sh /usr/local/bin/build-runner.sh
-COPY patches /usr/local/share/mv2-imx93-patches
+COPY patches /workspace/patches
 RUN chmod +x /usr/local/bin/build-runner.sh
 
 WORKDIR /workspace/runner

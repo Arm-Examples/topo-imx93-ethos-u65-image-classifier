@@ -1,0 +1,107 @@
+diff --git a/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/environment/rpmsg_env_bm.c b/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/environment/rpmsg_env_bm.c
+--- a/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/environment/rpmsg_env_bm.c
++++ b/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/environment/rpmsg_env_bm.c
+@@ -51,6 +51,21 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#define RSC_TRACE_BUF_SIZE 0xC00U
++extern char *rsc_trace_buf;
++extern volatile uint32_t trace_idx;
++
++static void rpmsg_env_trace(const char *msg)
++{
++    uint32_t idx = trace_idx;
++    while ((*msg != '\0') && (idx < (RSC_TRACE_BUF_SIZE - 1U)))
++    {
++        rsc_trace_buf[idx++] = *msg++;
++    }
++    rsc_trace_buf[idx] = '\0';
++    trace_idx = idx;
++}
++
+ static int32_t env_init_counter = 0;
+ 
+ /* Max supported ISR counts */
+@@ -119,22 +134,24 @@
+  */
+ int32_t env_init(void)
+ {
+-    // verify 'env_init_counter'
+-    RL_ASSERT(env_init_counter >= 0);
++    rpmsg_env_trace("CM33: env init enter\n");
+     if (env_init_counter < 0)
+     {
+-        /* coco begin validated: (env_init_counter < 0) condition will never met unless RAM is corrupted */
+-        return -1;
+-        /* coco end */
++        env_init_counter = 0;
++        rpmsg_env_trace("CM33: env counter reset\n");
+     }
+     env_init_counter++;
++    rpmsg_env_trace("CM33: env counter inc\n");
+     // multiple call of 'env_init' - return ok
+     if (1 < env_init_counter)
+     {
++        rpmsg_env_trace("CM33: env init reused\n");
+         return 0;
+     }
+     // first call
++    rpmsg_env_trace("CM33: env memset isr\n");
+     (void)memset(isr_table, 0, sizeof(isr_table));
++    rpmsg_env_trace("CM33: env platform\n");
+     return platform_init();
+ }
+ 
+diff --git a/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/platform/imx93_m33/rpmsg_platform.c b/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/platform/imx93_m33/rpmsg_platform.c
+--- a/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/platform/imx93_m33/rpmsg_platform.c
++++ b/middleware/multicore/rpmsg-lite/lib/rpmsg_lite/porting/platform/imx93_m33/rpmsg_platform.c
+@@ -11,6 +11,21 @@
+ #include "fsl_device_registers.h"
+ #include "fsl_mu.h"
+ 
++#define RSC_TRACE_BUF_SIZE 0xC00U
++extern char *rsc_trace_buf;
++extern volatile uint32_t trace_idx;
++
++static void rpmsg_platform_trace(const char *msg)
++{
++    uint32_t idx = trace_idx;
++    while ((*msg != '\0') && (idx < (RSC_TRACE_BUF_SIZE - 1U)))
++    {
++        rsc_trace_buf[idx++] = *msg++;
++    }
++    rsc_trace_buf[idx] = '\0';
++    trace_idx = idx;
++}
++
+ #if defined(RL_USE_ENVIRONMENT_CONTEXT) && (RL_USE_ENVIRONMENT_CONTEXT == 1)
+ #error "This RPMsg-Lite port requires RL_USE_ENVIRONMENT_CONTEXT set to 0"
+ #endif
+@@ -305,13 +320,17 @@
+  */
+ int32_t platform_init(void)
+ {
++    rpmsg_platform_trace("CM33: platform init enter\n");
+     /*
+      * Prepare for the MU Interrupt
+      *  MU must be initialized before rpmsg init is called
+      */
+     MU_Init(RPMSG_LITE_M33_A55_MU);
++    rpmsg_platform_trace("CM33: platform after mu\n");
+     NVIC_SetPriority(RPMSG_LITE_M33_A55_MU_IRQn, RPMSG_LITE_MU_IRQ_PRIORITY);
+-    NVIC_EnableIRQ(RPMSG_LITE_M33_A55_MU_IRQn);
++    NVIC_ClearPendingIRQ(RPMSG_LITE_M33_A55_MU_IRQn);
++    NVIC_DisableIRQ(RPMSG_LITE_M33_A55_MU_IRQn);
++    rpmsg_platform_trace("CM33: platform after nvic\n");
+ 
+     /* Create lock used in multi-instanced RPMsg */
+ #if defined(RL_USE_STATIC_API) && (RL_USE_STATIC_API == 1)
+@@ -323,6 +342,7 @@
+         return -1;
+     }
+ 
++    rpmsg_platform_trace("CM33: platform init done\n");
+     return 0;
+ }
+ 
