@@ -113,52 +113,43 @@ After reboot, the web app checks the target for the expected memory map:
 
 ## Usage
 
-The easiest way to deploy is with `topo`.
+The easiest way to deploy is using `topo`. Install it by following the instructions at [github.com/arm/topo](https://github.com/arm/topo).
 
-Check the target health first:
+In the commands below, `<user@hostname>` refers to the SSH address of your STM32MP257 or i.MX93 board.
 
+### Check the target's health using `topo`
+
+Check the target's health and fix any issues if necessary:
 ```bash
-topo health --target root@<target>
+topo health --target <user@hostname>
 ```
 
-Deploy the project:
+If remoteproc-runtime is unavailable, you can install it following these [instructions](./README.md#install-remoteproc-runtime-on-the-target-using-topo)
+
+### Install remoteproc-runtime on the target using `topo`
+
+Topo uses [remoteproc-runtime](https://github.com/arm/remoteproc-runtime) to deploy containers to remote processors.
+If it is not already installed, you can install it using topo:
+```bash
+topo install remoteproc-runtime --target <user@hostname>
+```
+
+### Clone the project using `topo`
 
 ```bash
-topo deploy --target root@<target>
+topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git
 ```
+
+### Build and deploy the project
 
 The deploy build imports builder cache layers from GHCR by default:
 
-```text
-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:24.04
-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:24.04
-```
-
-For private packages, log in before deploying:
-
 ```bash
-docker login ghcr.io -u <github-user>
-topo deploy --target root@<target>
+export EXECUTORCH_BASE_CACHE_IMAGE=ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:<tag>
+export IMX93_RUNNER_BUILD_CACHE_IMAGE=ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:<tag> 
+cd topo-imx93-npu-deployment
+topo deploy --target <user@hostname>
 ```
-
-Override the cache image tags when needed:
-
-```bash
-EXECUTORCH_BASE_CACHE_IMAGE=ghcr.io/<owner>/topo-imx93-npu-deployment/executorch-base:<tag> \
-IMX93_RUNNER_BUILD_CACHE_IMAGE=ghcr.io/<owner>/topo-imx93-npu-deployment/imx93-runner-build:<tag> \
-topo deploy --target root@<target>
-```
-
-The first build can take a while because it builds both generated artifacts:
-
-* `mv2_ethosu65_256.pte`: the quantized MobileNetV2 ExecuTorch program for
-  Ethos-U65.
-* `executorch_runner_cm33.elf`: the CM33 firmware runner patched for image input
-  and RPMsg result output.
-
-The CM33 runner is packaged as a `remoteproc-runtime` image. The final image is
-`FROM scratch`, contains only `/executorch_runner_cm33.elf`, and is annotated
-with `remoteproc.name=${REMOTEPROC:-imx-rproc}`.
 
 ## What You Will See
 
@@ -184,133 +175,134 @@ The page shows:
 * Board prerequisite checks.
 * Inference checks.
 * Top-1 and top-5 ImageNet classification results.
-* A compact analysis log.
-* The raw CM33 trace output.
 
-## How It Works
+## How to develop
 
-The browser preprocesses the selected image into the tensor format expected by
-MobileNetV2:
+This project uses Docker Compose for repeatable local artifact builds and
+`topo deploy` for target deployment. The development compose file imports
+builder cache layers from GHCR by default, while still building from your local
+Dockerfile so local Dockerfile changes are layered on top of the cache. The two
+main development loops are:
 
-* `224x224`
-* RGB
-* NCHW layout
-* `float32`
-* ImageNet normalization
+* Build a replacement ExecuTorch `.pte` program, then redeploy the web app that
+  stages that program into reserved memory.
+* Build a replacement CM33 runner firmware image, then redeploy the
+  `remoteproc-runtime` container that starts it.
 
-The Flask app receives the tensor at `/api/run-image`, then:
+### Build a replacement `.pte` model
 
-1. Verifies the board prerequisites.
-2. Mounts debugfs if needed.
-3. Writes the `.pte` file to physical address `0xC0000000`.
-4. Writes the input tensor to physical address `0xC036D000`.
-5. Sends `RUN` to the CM33 runner over `/dev/ttyRPMSG0` by default. Before the
-   first command, the web app uses the same activation hack as the i.MX93
-   lightbulb template: it waits for a ttyRPMSG node and writes `PING` to bind
-   the peer. Override `RPMSG_DEVICE` if your board exposes the endpoint through
-   a different `/dev/ttyRPMSG*` node.
-6. Reads `CM33: top1 ...`, `CM33: top5 ...`, and `CM33: done ...` lines from
-   RPMsg.
-7. Parses the top-1 and top-5 result lines.
+The ExecuTorch build container is defined in `containers/executorch`. Start it
+and enter the prepared ExecuTorch workspace:
 
-The CM33 runner initializes remoteproc resources, creates endpoint address `30`,
-announces an NXP-compatible RPMsg TTY endpoint named
-`rpmsg-virtual-tty-channel-1`, then stays resident. It loads the PTE on the first
-`RUN` command and reuses the loaded ExecuTorch method for subsequent images,
-refreshing the input tensor from reserved memory each time.
+```bash
+cd containers/executorch
+docker compose up -d --build executorch
+docker compose exec executorch bash
+```
 
-## Project Structure
+The `--build` flag keeps this as a single path for both cases: Docker reuses
+matching local or registry-backed layers when they are valid, and rebuilds only
+the invalidated layers when you change `containers/executorch/Dockerfile`.
+Inside the container, the entrypoint populates `/workspace/executorch` from the
+pinned ExecuTorch checkout in `/opt/executorch` on first use. Build outputs are
+kept in the `executorch-build` Docker volume at `/workspace/build`, and compiler
+cache data is kept in the `executorch-ccache` volume at `/ccache`.
+
+To rebuild the current MobileNetV2 program from inside the container:
+
+```bash
+source /workspace/executorch/examples/arm/arm-scratch/setup_path.sh
+python /usr/local/bin/export_mv2_imx93.py
+```
+
+The exporter writes:
 
 ```text
-.
-+-- app/
-|   +-- Dockerfile
-|   +-- compose.yaml
-|   +-- src/
-|       +-- app.py
-|       +-- static/style.css
-|       +-- templates/index.html
-+-- containers/executorch/
-|   +-- Dockerfile
-|   +-- build-runner.sh
-|   +-- docker-entrypoint.sh
-|   +-- export_mv2_imx93.py
-|   +-- patches/
-+-- compose.yaml
-+-- README.md
+/workspace/build/mv2-imx93/mv2_ethosu65_256.pte
 ```
 
-## Useful Commands
+For a new model, edit `containers/executorch/export_mv2_imx93.py`. The current
+script selects `model_name="mv2"`, quantizes for `ethos-u65-256`, lowers with
+the Arm partitioner, and saves the `.pte` file. Keep the output filename as
+`mv2_ethosu65_256.pte` for the smallest change, because `app/Dockerfile` copies
+that artifact into the web app image as
+`/opt/mv2-imx93/mv2_ethosu65_256.pte`. If you rename it, update both the copy in
+`app/Dockerfile` and the `PTE_SOURCE` default in `app/src/app.py`.
 
-Build only the ExecuTorch PTE artifact:
+For a one-shot rebuild without staying in the shell:
 
 ```bash
-docker compose build pte-artifacts
+cd containers/executorch
+docker compose run --rm --build mv2-build
 ```
 
-Build only the CM33 runner artifact:
+When iterating, keep the model, web preprocessing, labels, and reserved-memory
+layout aligned. The web UI currently prepares a `224x224` float32 NCHW ImageNet
+tensor, `app/src/app.py` expects `INPUT_SIZE=602112`, and the runner patch maps
+that input at `ET_INPUT_ADDR=0xC036D000`. If the replacement model changes input
+shape, tensor type, labels, or output format, update the web app and runner
+parsing at the same time.
+
+Deploy the new `.pte` by running the normal deploy from the repository root:
 
 ```bash
-docker compose build runner-artifacts
+cd ../..
+topo deploy --target <user@hostname>
 ```
 
-Build the CM33 runner remoteproc-runtime image:
+`topo deploy` rebuilds the `pte-artifacts` stage, rebuilds the web app image
+that embeds the `.pte`, and restarts the target services. This keeps the
+iteration loop small: edit the exporter, rebuild the artifact, deploy, then use
+the web page and trace output to validate the result.
+
+### Build a replacement CM33 runner
+
+The runner build uses the `runner-base` stage from
+`containers/executorch/Dockerfile`. To get a shell in that environment:
 
 ```bash
-docker compose build cm33-runner
+cd containers/executorch
+docker compose run --rm --build --entrypoint bash runner-build -l
 ```
 
-Build the web app image:
+The runner source is cloned into the image at `/opt/Executorch_runner_cm33`.
+During each build, `containers/executorch/build-runner.sh` copies that tree to
+`/workspace/runner`, applies the upstream runner patches, applies the local
+patch in `containers/executorch/patches/runner`, makes the i.MX93 remoteproc and
+RPMsg adjustments, and then runs the CMake release build.
+
+To rebuild the firmware from the host:
 
 ```bash
-docker compose build webapp
+cd containers/executorch
+docker compose run --rm --build runner-build
 ```
 
-Inspect the remoteproc state on the target:
+The local development compose file mounts `build-runner.sh` and `patches/` into
+the container, so edits to those files are picked up on the next
+`docker compose run --rm --build runner-build`. The output ELF is copied under
+the repository root to:
+
+```text
+artifacts/runner/executorch_runner_cm33.elf
+```
+
+For iterative runner development, prototype carefully: `/workspace/runner` is
+regenerated from `/opt/Executorch_runner_cm33` each time the build script runs.
+Any source edits made only inside `/workspace/runner` are temporary. Once a
+change works, capture it in `containers/executorch/patches/runner` or in
+`containers/executorch/build-runner.sh`, then rebuild from a clean run to prove
+the change is reproducible.
+
+Deploy the new runner through the normal Topo flow:
 
 ```bash
-ssh root@<target> 'cat /sys/class/remoteproc/remoteproc0/state'
+cd ../..
+topo deploy --target <user@hostname>
 ```
 
-Inspect the CM33 trace on the target:
-
-```bash
-ssh root@<target> 'cat /sys/kernel/debug/remoteproc/remoteproc0/trace0'
-```
-
-## Troubleshooting
-
-If the web page reports failed board checks, verify the patched DTB is active
-and that the target exposes `/dev/ethosu0`, `/dev/mem`, and
-`/sys/class/remoteproc/remoteproc0`.
-
-If the model or input checks fail, confirm the reserved-memory addresses match
-the values in this README. The PTE is staged at `0xC0000000`, and the image input
-is staged at `0xC036D000`.
-
-If remoteproc does not start the firmware, check the remoteproc state and trace
-from the target shell. Also confirm the board has been prepared for Cortex-M
-remoteproc boot according to the board image documentation.
-
-If the web app times out waiting for RPMsg, check that the CM33 runner announced
-its `rpmsg-virtual-tty-channel-1` endpoint and that Linux created a
-`/dev/ttyRPMSG*` device. The web app defaults to `/dev/ttyRPMSG0`, waits up to
-30 seconds for any ttyRPMSG node, writes a `PING` probe, and then
-auto-discovers other `/dev/ttyRPMSG*` nodes. The CM33 firmware uses RPMsg
-endpoint address `30`, but that address is not the same thing as the Linux
-`/dev/ttyRPMSG*` device number. Override `RPMSG_DEVICE` if your board exposes a
-different node.
-
-If the CM33 trace says `RPMsg endpoint 'rpmsg-virtual-tty-channel-1' ready` but no
-`/dev/ttyRPMSG*` node appears, the target kernel has not bound an RPMsg TTY
-driver to the announced endpoint. On the target, check:
-
-```bash
-ls -l /dev/ttyRPMSG* /dev/rpmsg* 2>/dev/null || true
-find /sys/bus/rpmsg/drivers -maxdepth 1 -type l -o -type d | sort
-modprobe rpmsg_tty || modprobe imx_rpmsg_tty || true
-```
-
-If the browser shows no classification, open the `Trace` panel. The web app
-expects the CM33 runner to emit `CM33: top1 index=...` and
-`CM33: top5 index=...` lines over RPMsg.
+The deploy rebuilds the `runner-runtime` image, packages
+`executorch_runner_cm33.elf` as the remoteproc container entrypoint, and restarts
+the CM33 service on the target. During runner iterations, watch the web app
+`Trace` panel and the `CM33:` RPMsg lines; they are the fastest feedback for
+startup, RPMsg, model loading, inference completion, and top-k formatting.

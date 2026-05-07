@@ -7,7 +7,7 @@ services:
       dockerfile: Dockerfile
       target: pte-artifacts
       cache_from:
-        - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:24.04}
+        - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
 
   runner-artifacts:
     platform: linux/arm64
@@ -17,7 +17,7 @@ services:
       dockerfile: Dockerfile
       target: runner-artifacts
       cache_from:
-        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:24.04}
+        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
 
   cm33-runner:
     platform: linux/arm64
@@ -26,7 +26,7 @@ services:
       dockerfile: Dockerfile
       target: runner-runtime
       cache_from:
-        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:24.04}
+        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
     runtime: io.containerd.remoteproc.v1
     annotations:
       remoteproc.name: ${REMOTEPROC:-imx-rproc}
@@ -52,8 +52,8 @@ x-topo:
     EXECUTORCH_BASE_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
       required: false
-      default: ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:24.04
+      default: ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04
     IMX93_RUNNER_BUILD_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the CM33 runner build.
       required: false
-      default: ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:24.04
+      default: ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04

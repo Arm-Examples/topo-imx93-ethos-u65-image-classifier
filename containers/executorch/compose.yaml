@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: executorch-base
+      cache_from:
+        - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
     image: executorch-base:24.04
     network_mode: host
     command: ["sleep", "infinity"]
@@ -17,6 +20,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: executorch-base
+      cache_from:
+        - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
     image: executorch-base:24.04
     network_mode: host
     working_dir: /workspace/executorch
@@ -34,6 +40,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner-base
+      cache_from:
+        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
     image: imx93-runner-build:24.04
     volumes:
       - ../../artifacts/runner:/workspace/runner-output
@@ -47,6 +56,8 @@ services:
       context: .
       dockerfile: Dockerfile
       target: runner-runtime
+      cache_from:
+        - ${IMX93_RUNNER_BUILD_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04}
     runtime: io.containerd.remoteproc.v1
     annotations:
       remoteproc.name: ${REMOTEPROC:-imx-rproc}
