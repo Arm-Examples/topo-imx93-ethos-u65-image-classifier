@@ -91,7 +91,7 @@ FROM build-base AS runner-base
 
 ENTRYPOINT []
 
-ARG ARMGCC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+ARG BUILDARCH
 ARG MCUXSDK_MANIFEST_URL=https://github.com/nxp-mcuxpresso/mcuxsdk-manifests.git
 ARG MCUXSDK_MANIFEST_REV=v25.09.00
 
@@ -100,7 +100,12 @@ ENV SdkRootDirPath=/opt/mcuxsdk-root
 ENV MCUX_VENV_PATH=/opt/mcux-venv/bin
 ENV PATH="${MCUX_VENV_PATH}:${ARMGCC_DIR}/bin:${PATH}"
 
-RUN curl -fsSL "${ARMGCC_URL}" -o /tmp/armgcc.tar.xz && \
+RUN case "${BUILDARCH}" in \
+        amd64|x86|x86_64) armgcc_host="x86_64" ;; \
+        arm64|aarch64) armgcc_host="aarch64" ;; \
+        *) echo "Unsupported build architecture for Arm GNU Toolchain: ${BUILDARCH}" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/arm-gnu-toolchain-14.2.rel1-${armgcc_host}-arm-none-eabi.tar.xz" -o /tmp/armgcc.tar.xz && \
     mkdir -p /opt/armgcc-extract && \
     tar -xf /tmp/armgcc.tar.xz -C /opt/armgcc-extract --strip-components=1 && \
     ln -s /opt/armgcc-extract "${ARMGCC_DIR}" && \
