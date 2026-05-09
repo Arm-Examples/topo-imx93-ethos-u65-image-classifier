@@ -3,7 +3,7 @@ services:
     platform: linux/arm64
     build:
       context: ..
-      dockerfile: app/Dockerfile
+      dockerfile: webapp/Dockerfile
       additional_contexts:
         pte_artifacts: service:pte-artifacts
     privileged: true
