@@ -11,6 +11,7 @@ from flask import Flask, jsonify, render_template, request
 app = Flask(__name__)
 
 RPROC_NAME = "imx-rproc"
+REMOTEPROC_PATH = Path("/sys/class/remoteproc/remoteproc0")
 RPMSG_DEVICE = Path("/dev/ttyRPMSG0")
 PTE_SOURCE = Path("/opt/mv2-imx93/mv2_ethosu65_256.pte")
 PTE_ADDR = 0xC0000000
@@ -27,10 +28,7 @@ RPMSGTTY_ACTIVATED = False
 
 
 def read_text(path: Path) -> str:
-    try:
-        return path.read_text(errors="replace")
-    except FileNotFoundError:
-        return ""
+    return path.read_text(errors="replace")
 
 
 def read_bytes(path: Path) -> bytes:
@@ -40,17 +38,8 @@ def read_bytes(path: Path) -> bytes:
         return b""
 
 
-def remoteproc_path() -> Path:
-    for candidate in sorted(Path("/sys/class/remoteproc").glob("remoteproc*")):
-        name = read_text(candidate / "name").strip()
-        if name == RPROC_NAME:
-            return candidate
-
-    return Path("/sys/class/remoteproc/remoteproc0")
-
-
 def remoteproc_state() -> str:
-    return read_text(remoteproc_path() / "state").strip() or "unknown"
+    return read_text(REMOTEPROC_PATH / "state").strip() or "unknown"
 
 
 def remoteproc_active() -> bool:
@@ -103,7 +92,7 @@ def check_prerequisites() -> dict:
         },
         {
             "label": f"remoteproc {RPROC_NAME} present",
-            "ok": read_text(remoteproc_path() / "name").strip() == RPROC_NAME,
+            "ok": read_text(REMOTEPROC_PATH / "name").strip() == RPROC_NAME,
         },
         {
             "label": "remoteproc active",
