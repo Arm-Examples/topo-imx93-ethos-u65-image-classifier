@@ -13,11 +13,11 @@ ENV PYTHONPATH=/opt/python-deps
 
 COPY --from=web-deps /python-deps /opt/python-deps
 # taken from https://raw.githubusercontent.com/pytorch/hub/c7895df70c7767403e36f82786d6b611b7984557/imagenet_classes.txt
-COPY webapp/src/data/imagenet_classes.txt /opt/mv2-imx93/imagenet_classes.txt
+COPY src/data/imagenet_classes.txt /opt/mv2-imx93/imagenet_classes.txt
 COPY --from=pte_artifacts /artifacts/mv2_ethosu65_256.pte /opt/mv2-imx93/mv2_ethosu65_256.pte
-COPY webapp/src/app.py .
-COPY webapp/src/templates/ templates/
-COPY webapp/src/static/ static/
+COPY src/app.py .
+COPY src/templates/ templates/
+COPY src/static/ static/
 
 EXPOSE 3000
 
