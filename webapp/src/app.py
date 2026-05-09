@@ -28,7 +28,11 @@ RPMSGTTY_ACTIVATED = False
 
 
 def read_text(path: Path) -> str:
-    return path.read_text(errors="replace")
+    try:
+        return path.read_text(errors="replace")
+    except FileNotFoundError:
+        app.logger.warning("File not found: %s", path)
+        return ""
 
 
 def read_bytes(path: Path) -> bytes:
