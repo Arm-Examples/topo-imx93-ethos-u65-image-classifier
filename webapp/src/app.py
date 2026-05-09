@@ -35,6 +35,7 @@ def read_bytes(path: Path) -> bytes:
     try:
         return path.read_bytes()
     except FileNotFoundError:
+        app.logger.warning("File not found: %s", path)
         return b""
 
 
