@@ -236,7 +236,7 @@ def rpmsg_tty_diagnostics() -> str:
 
     return (
         f"configured_device={RPMSG_DEVICE}; "
-        f"remoteproc={remoteproc_path()}; "
+        f"remoteproc={REMOTEPROC_PATH}; "
         f"remoteproc_state={remoteproc_state()}; "
         f"tty_devices={devices or 'none'}; "
         f"rpmsg_devices={rpmsg_devices or 'none'}; "
