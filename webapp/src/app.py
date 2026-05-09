@@ -8,7 +8,6 @@ from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
-
 app = Flask(__name__)
 
 RPROC_NAME = "imx-rproc"
@@ -72,21 +71,29 @@ def check_prerequisites() -> dict:
         },
         {
             "label": "model reg is 0xC0000000 size 4 MiB",
-            "ok": read_bytes(Path("/proc/device-tree/reserved-memory/model@c0000000/reg"))
+            "ok": read_bytes(
+                Path("/proc/device-tree/reserved-memory/model@c0000000/reg")
+            )
             == EXPECTED_MODEL_REG,
         },
         {
             "label": "model no-map",
-            "ok": Path("/proc/device-tree/reserved-memory/model@c0000000/no-map").exists(),
+            "ok": Path(
+                "/proc/device-tree/reserved-memory/model@c0000000/no-map"
+            ).exists(),
         },
         {
             "label": "ethosu reg is 0xA8000000 size 128 MiB",
-            "ok": read_bytes(Path("/proc/device-tree/reserved-memory/ethosu_region@A8000000/reg"))
+            "ok": read_bytes(
+                Path("/proc/device-tree/reserved-memory/ethosu_region@A8000000/reg")
+            )
             == EXPECTED_ETHOSU_REG,
         },
         {
             "label": "ethosu no-map",
-            "ok": Path("/proc/device-tree/reserved-memory/ethosu_region@A8000000/no-map").exists(),
+            "ok": Path(
+                "/proc/device-tree/reserved-memory/ethosu_region@A8000000/no-map"
+            ).exists(),
         },
         {
             "label": f"remoteproc {RPROC_NAME} present",
@@ -220,8 +227,12 @@ def rpmsg_candidates() -> list[Path]:
 
 def rpmsg_tty_diagnostics() -> str:
     devices = ", ".join(str(item) for item in sorted(Path("/dev").glob("ttyRPMSG*")))
-    rpmsg_devices = ", ".join(item.name for item in sorted(Path("/sys/bus/rpmsg/devices").glob("*")))
-    rpmsg_drivers = ", ".join(item.name for item in sorted(Path("/sys/bus/rpmsg/drivers").glob("*")))
+    rpmsg_devices = ", ".join(
+        item.name for item in sorted(Path("/sys/bus/rpmsg/devices").glob("*"))
+    )
+    rpmsg_drivers = ", ".join(
+        item.name for item in sorted(Path("/sys/bus/rpmsg/drivers").glob("*"))
+    )
 
     return (
         f"configured_device={RPMSG_DEVICE}; "
