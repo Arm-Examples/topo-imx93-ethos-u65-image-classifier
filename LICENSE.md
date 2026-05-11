@@ -1,3 +1,24 @@
+LICENSING NOTICE
+================================================================================
+
+This project is primarily licensed under Apache-2.0 (see below).
+
+Certain components used inside Docker in this project are licensed under BSD-3-Clause:
+- [ExecuTorch](https://docs.pytorch.org/executorch/stable/index.html)
+- [ExecuTorch runner](https://github.com/fidel-makatia/Executorch_runner_cm33)
+
+These components are derived from the ExecuTorch project
+(https://github.com/pytorch/executorch) and redistributed under their
+original BSD-3-Clause license terms.
+
+Files under the following directories are patch files for the [ExecuTorch runner](https://github.com/fidel-makatia/Executorch_runner_cm33) and hence are under the BSD-3-Clause license:
+- containers/executorch/patches/runner
+
+The PTE model files are generated from the ExecuTorch toolchain and are licensed under the terms applicable to their respective source tools.
+
+
+================================================================================
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
