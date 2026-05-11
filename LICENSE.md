@@ -6,16 +6,32 @@ This project is primarily licensed under Apache-2.0 (see below).
 Certain components used inside Docker in this project are licensed under BSD-3-Clause:
 - [ExecuTorch](https://docs.pytorch.org/executorch/stable/index.html)
 - [ExecuTorch runner](https://github.com/fidel-makatia/Executorch_runner_cm33)
+- [NXP MCUX SDK middleware multicore / RPMsg-Lite](https://github.com/nxp-mcuxpresso/mcuxsdk-middleware-multicore/blob/main/LICENSE)
 
 These components are derived from the ExecuTorch project
 (https://github.com/pytorch/executorch) and redistributed under their
 original BSD-3-Clause license terms.
 
-Files under the following directories are patch files for the [ExecuTorch runner](https://github.com/fidel-makatia/Executorch_runner_cm33) and hence are under the BSD-3-Clause license:
-- containers/executorch/patches/runner
+The NXP MCUX SDK middleware multicore / RPMsg-Lite component is redistributed
+under BSD-3-Clause license terms. A copy of its license is provided in
+[licenses/NXP-mcuxddk-middleware-multicore-BSD-3-Clause.txt](./licenses/NXP-mcuxddk-middleware-multicore-BSD-3-Clause.txt).
 
 The PTE model files are generated from the ExecuTorch toolchain and are licensed under the terms applicable to their respective source tools.
 
+Files under the following directory are patch files for the ExecuTorch runner and include integration with NXP MCUX SDK middleware multicore / RPMsg-Lite.
+These patches are provided under BSD-3-Clause license terms:
+
+- containers/executorch/patches/runner
+
+Files under the following directory are patch files against NXP MCUX SDK
+source files obtained via the NXP MCUXpresso SDK manifests project
+(https://github.com/nxp-mcuxpresso/mcuxsdk-manifests):
+
+- containers/executorch/patches/mcuxsdk
+
+Those patch files are provided under the [LA_OPT_Online Code Hosting
+NXP_Software_License - v1.4 May 2025](https://github.com/nxp-mcuxpresso/mcuxsdk-manifests/blob/fc85faded7530d10f36506370dbea6c887bc1343/LICENSE). They are intended for use only with
+NXP Products / Authorized Systems as defined by that license. Redistribution of those patches must comply with that license, including providing recipients a copy of that license agreement, which can be found in [licenses/NXP-Online-Code-Hosting-Software-License-v1.4.txt](./licenses/NXP-Online-Code-Hosting-Software-License-v1.4.txt).
 
 ================================================================================
 
