@@ -167,7 +167,3 @@ The web app publishes the target port `3001` by default. You can override the ho
 ```bash
 WEBAPP_PORT=3002 topo deploy --target root@<target>
 ```
-
-# How to develop
-
-Development instructions are in [DEVELOPMENT.md](DEVELOPMENT.md).

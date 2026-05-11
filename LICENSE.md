@@ -1,3 +1,39 @@
+LICENSING NOTICE
+================================================================================
+
+This project is primarily licensed under Apache-2.0 (see below).
+
+Certain components used inside Docker in this project are licensed under BSD-3-Clause:
+- [ExecuTorch](https://docs.pytorch.org/executorch/stable/index.html)
+- [ExecuTorch runner](https://github.com/fidel-makatia/Executorch_runner_cm33)
+- [NXP MCUX SDK middleware multicore / RPMsg-Lite](https://github.com/nxp-mcuxpresso/mcuxsdk-middleware-multicore/blob/main/LICENSE)
+
+These components are derived from the ExecuTorch project
+(https://github.com/pytorch/executorch) and redistributed under their
+original BSD-3-Clause license terms.
+
+The NXP MCUX SDK middleware multicore / RPMsg-Lite component is redistributed
+under BSD-3-Clause license terms. A copy of its license is provided in
+[licenses/NXP-mcuxddk-middleware-multicore-BSD-3-Clause.txt](./licenses/NXP-mcuxddk-middleware-multicore-BSD-3-Clause.txt).
+
+The PTE model files are generated from the ExecuTorch toolchain and are licensed under the terms applicable to their respective source tools.
+
+Files under the following directory are patch files for the ExecuTorch runner and include integration with NXP MCUX SDK middleware multicore / RPMsg-Lite.
+These patches are provided under BSD-3-Clause license terms:
+
+- executorch-runner/patches/runner
+
+Files under the following directory are patch files against [MCUX Devices IMX](https://github.com/nxp-mcuxpresso/mcux-devices-imx)
+source files obtained via the NXP MCUXpresso SDK manifests project
+(https://github.com/nxp-mcuxpresso/mcuxsdk-manifests). These patches are provided under BSD-3-Clause license terms:
+
+- executorch-runner/patches/mcuxdevs
+
+A copy of the MCUX Devices IMX BSD-3-Clause license is provided in
+[licenses/NXP-mcux-devices-imx-BSD-3-Clause.txt](./licenses/NXP-mcux-devices-imx-BSD-3-Clause.txt).
+
+================================================================================
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

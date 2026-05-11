@@ -45,7 +45,7 @@ cd /workspace/runner
 
 bash /workspace/runner/patches/apply_patches.sh
 
-apply_patch_dir "/opt/mcuxsdk-root/mcuxsdk" "${patch_root}/mcuxsdk"
+apply_patch_dir "/opt/mcuxsdk-root/mcuxsdk" "${patch_root}/mcuxdevs"
 apply_patch_dir "/workspace/runner" "${patch_root}/runner"
 
 rm -rf release
