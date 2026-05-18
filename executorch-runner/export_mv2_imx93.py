@@ -77,7 +77,7 @@ def main() -> None:
     )
 
     compile_spec = aot._get_compile_spec(args)
-    model_quant, exported_program = aot.quantize_model(
+    _, exported_program = aot.quantize_model(
         model,
         example_inputs,
         compile_spec,
