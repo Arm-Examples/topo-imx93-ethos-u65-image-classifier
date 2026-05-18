@@ -66,6 +66,7 @@ def wait_for_remoteproc_active() -> None:
         time.sleep(0.25)
 
 
+# maybe too much but thoughts on replacing untyped dicts with dataclasses for better structure?
 def check_prerequisites() -> dict:
     iomem = read_text(Path("/proc/iomem"))
     cmdline = read_text(Path("/proc/cmdline")).strip()
@@ -137,6 +138,7 @@ def check_prerequisites() -> dict:
     ]
 
     return {
+        # cmdline and iomem seem completely unused
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
         "cmdline": cmdline,
@@ -196,7 +198,7 @@ def activate_rpmsgtty() -> None:
 
     for _ in range(30):
         candidates = [item for item in rpmsg_candidates() if item.exists()]
-        if candidates:
+        if not candidates:
             break
         print("RPMsg TTY not present yet; waiting...")
         time.sleep(1)
@@ -220,7 +222,9 @@ def activate_rpmsgtty() -> None:
 
 def rpmsg_candidates() -> list[Path]:
     configured = [RPMSG_DEVICE]
+    # do we want to be doing discovery if we've already configured a device? seems like no since we track RPMSGTTY_ACTIVATED globally
     discovered = sorted(Path("/dev").glob("ttyRPMSG*"))
+    # should add item.exists() here since it's asserted in all call sites
     return configured + [item for item in discovered if item not in configured]
 
 
@@ -319,6 +323,7 @@ def classification_from_output(output: str) -> dict | None:
         return None
     index = int(match.group(1))
     raw = int(match.group(2))
+    # might be neater to cache this up front rather than reading and parsing the labels file on every inference - wdyt?
     names = [line.strip() for line in LABELS_SOURCE.read_text().splitlines()]
     label = names[index] if 0 <= index < len(names) else f"class {index}"
     result = {
@@ -345,11 +350,16 @@ def classification_from_output(output: str) -> dict | None:
     return result
 
 
+# better name might be create_output? 
+# also we always pass in remoteproc_active() and remoteproc_state() as part of the output string
+# but 1. we also have that info in the prereq dict 2. we stringify it into output and then re-parse it
 def analyze_output(
     output: str,
     errors: list[str] | None = None,
     prereq: dict | None = None,
 ) -> dict:
+    # similar to the checks performed in check_prerequisites - substring parsing + an 'ok' rollup - could we unify these?
+    # also preferred check_prerequisites' explicit inline checks over checks = [...] \n checks = [...] here
     checks = [
         ("remoteproc active", "remoteproc_active=true"),
         ("RPMsg completion emitted", "CM33: done status=ok"),
@@ -360,7 +370,7 @@ def analyze_output(
         {"label": label, "needle": needle, "ok": needle in output}
         for label, needle in checks
     ]
-    interesting_lines = []
+    interesting_lines = [] # rename to summary_lines?
     prefixes = (
         "remoteproc_state=",
         "remoteproc_active=",

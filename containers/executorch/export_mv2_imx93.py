@@ -9,6 +9,7 @@ import torch
 
 
 def main() -> None:
+    # nit: personally I would prefer to have the executorch root added to the path in the Dockerfile and have the imports on the top-level
     executorch_root = Path("/workspace/executorch")
     executorch_root_str = str(executorch_root)
     if executorch_root_str not in sys.path:
@@ -77,6 +78,7 @@ def main() -> None:
     )
 
     compile_spec = aot._get_compile_spec(args)
+    # nit: model_quant unused
     model_quant, exported_program = aot.quantize_model(
         model,
         example_inputs,

@@ -1,0 +1,2 @@
+- Would hoist `executorch/` out of `containers/` and put it adjacent to `app/` or put app in containers - probably the former
+- Why is ATTRIBUTIONS in webapp/src/data, should be in app/src/data it seems?

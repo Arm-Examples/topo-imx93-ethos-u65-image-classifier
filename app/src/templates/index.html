@@ -53,6 +53,7 @@
       </section>
     </main>
 
+    <!-- Can we avoid embedding the script directly in the HTML? -->
     <script>
       const $ = (id) => document.getElementById(id);
       const button = $("run-button");
@@ -152,6 +153,7 @@
       }
 
       async function refreshPrerequisites() {
+        // doubly-nested await is awkward and empty catch is a bit gnarly
         try {
           renderChecks(prerequisites, (await (await fetch("/api/prerequisites")).json()).checks);
         } catch (_) {

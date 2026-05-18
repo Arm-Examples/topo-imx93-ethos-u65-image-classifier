@@ -1,3 +1,5 @@
+# if I've understood correctly this compose is only used for debugging?
+# could we make this more explicit in the name and description?
 services:
   executorch:
     build:
@@ -50,6 +52,7 @@ services:
       - ./patches:/workspace/patches:ro
     command: ["/usr/local/bin/build-runner.sh"]
 
+  # seems to be a duplicate of cm33 at the root level compose - can we share it at all?
   cm33-runner:
     platform: linux/arm64
     build:

@@ -9,6 +9,7 @@ services:
       cache_from:
         - ${EXECUTORCH_BASE_CACHE_IMAGE:-ghcr.io/arm-examples/topo-imx93-npu-deployment/executorch-base:et-v1.2.0-ubuntu24.04}
 
+  # is this used?
   runner-artifacts:
     platform: linux/arm64
     scale: 0

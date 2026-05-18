@@ -7,6 +7,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 WORKDIR /opt
 
+# we need vim?!
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential \
@@ -52,6 +53,7 @@ RUN git clone https://github.com/pytorch/executorch.git /opt/executorch && \
 
 RUN cd /opt/executorch && ./install_executorch.sh
 
+# debug left in?
 RUN pip list | grep executorch
 
 RUN cd /opt/executorch && \
@@ -59,6 +61,7 @@ RUN cd /opt/executorch && \
 
 COPY export_mv2_imx93.py /usr/local/bin/export_mv2_imx93.py
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+# does .py need to be executable?
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/export_mv2_imx93.py && \
     mkdir -p /workspace/build /ccache
 
