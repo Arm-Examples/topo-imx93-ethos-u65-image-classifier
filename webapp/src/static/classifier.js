@@ -97,8 +97,13 @@ async function runInference() {
 
 async function refreshPrerequisites() {
   try {
-    renderChecks(prerequisites, (await (await fetch("/api/prerequisites")).json()).checks);
-  } catch (_) {
+    const response = await fetch("/api/prerequisites");
+    const data = await response.json();
+    renderChecks(prerequisites, data.checks);
+  } catch (error) {
+    renderChecks(prerequisites, [
+      { ok: false, label: `Unable to load prerequisites: ${error}` },
+    ]);
   }
 }
 
