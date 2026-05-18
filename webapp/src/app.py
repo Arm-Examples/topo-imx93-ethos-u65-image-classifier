@@ -365,7 +365,7 @@ def analyze_output(
         {"label": label, "needle": needle, "ok": needle in output}
         for label, needle in checks
     ]
-    interesting_lines = []
+    summary_lines = []
     prefixes = (
         "remoteproc_state=",
         "remoteproc_active=",
@@ -375,7 +375,7 @@ def analyze_output(
     )
     for line in output.splitlines():
         if line.startswith(prefixes):
-            interesting_lines.append(line)
+            summary_lines.append(line)
 
     prereq = prereq or check_prerequisites()
     ok = prereq["ok"] and all(item["ok"] for item in checks)
@@ -383,7 +383,7 @@ def analyze_output(
         "ok": ok,
         "prerequisites": prereq,
         "checks": checks,
-        "summary": "\n".join(interesting_lines),
+        "summary": "\n".join(summary_lines),
         "errors": errors or [],
         "classification": classification_from_output(output),
     }
