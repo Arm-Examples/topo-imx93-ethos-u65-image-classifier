@@ -60,7 +60,6 @@ def wait_for_remoteproc_active() -> None:
 
 
 def check_prerequisites() -> dict:
-    cmdline = read_text(Path("/proc/cmdline")).strip()
     pte_size = PTE_SOURCE.stat().st_size if PTE_SOURCE.exists() else 0
 
     checks = [
@@ -131,7 +130,6 @@ def check_prerequisites() -> dict:
     return {
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
-        "cmdline": cmdline,
     }
 
 
