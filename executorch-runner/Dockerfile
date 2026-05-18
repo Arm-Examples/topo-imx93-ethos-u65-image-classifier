@@ -56,7 +56,7 @@ RUN cd /opt/executorch && \
 
 COPY export_mv2_imx93.py /usr/local/bin/export_mv2_imx93.py
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/export_mv2_imx93.py && \
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
     mkdir -p /workspace/build /ccache
 
 ENV PYTHONPATH=/workspace/executorch
