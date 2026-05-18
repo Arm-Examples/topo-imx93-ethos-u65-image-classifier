@@ -3,7 +3,7 @@ services:
     platform: linux/arm64
     scale: 0
     build:
-      context: containers/executorch
+      context: executorch-runner
       dockerfile: Dockerfile
       target: pte-artifacts
       cache_from:
@@ -13,7 +13,7 @@ services:
     platform: linux/arm64
     scale: 0
     build:
-      context: containers/executorch
+      context: executorch-runner
       dockerfile: Dockerfile
       target: runner-artifacts
       cache_from:
@@ -22,7 +22,7 @@ services:
   cm33-runner:
     platform: linux/arm64
     build:
-      context: containers/executorch
+      context: executorch-runner
       dockerfile: Dockerfile
       target: runner-runtime
       cache_from:
@@ -34,7 +34,7 @@ services:
   webapp:
     platform: linux/arm64
     extends:
-      file: app/compose.yaml
+      file: webapp/compose.yaml
       service: webapp
     depends_on:
       - cm33-runner
