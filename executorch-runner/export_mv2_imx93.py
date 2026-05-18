@@ -1,28 +1,21 @@
 #!/usr/bin/env python3
 
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import torch
+from examples.arm import aot_arm_compiler as aot
+from executorch.backends.arm.util._factory import create_partitioner
+from executorch.exir import (
+    EdgeCompileConfig,
+    ExecutorchBackendConfig,
+    to_edge_transform_and_lower,
+)
+from executorch.extension.export_util.utils import save_pte_program
 
 
 def main() -> None:
-    executorch_root = Path("/workspace/executorch")
-    executorch_root_str = str(executorch_root)
-    if executorch_root_str not in sys.path:
-        sys.path.insert(0, executorch_root_str)
-
-    from examples.arm import aot_arm_compiler as aot
-    from executorch.backends.arm.util._factory import create_partitioner
-    from executorch.exir import (
-        EdgeCompileConfig,
-        ExecutorchBackendConfig,
-        to_edge_transform_and_lower,
-    )
-    from executorch.extension.export_util.utils import save_pte_program
-
     output_dir = Path("/workspace/build/mv2-imx93")
     intermediates_dir = output_dir / "intermediates"
     output_file = output_dir / "mv2_ethosu65_256.pte"
