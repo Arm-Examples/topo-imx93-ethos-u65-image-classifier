@@ -51,8 +51,6 @@ RUN git clone https://github.com/pytorch/executorch.git /opt/executorch && \
 
 RUN cd /opt/executorch && ./install_executorch.sh
 
-RUN pip list | grep executorch
-
 RUN cd /opt/executorch && \
     ./examples/arm/setup.sh --i-agree-to-the-contained-eula
 
