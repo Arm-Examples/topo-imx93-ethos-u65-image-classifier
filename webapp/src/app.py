@@ -27,6 +27,18 @@ PAGE_SIZE = mmap.PAGESIZE
 RPMSGTTY_ACTIVATED = False
 
 
+class Deadline:
+    def __init__(self, seconds: float):
+        self.expires_at = time.monotonic() + seconds
+
+    def remaining(self, maximum: float | None = None) -> float:
+        seconds = max(0, self.expires_at - time.monotonic())
+        return min(seconds, maximum) if maximum is not None else seconds
+
+    def active(self) -> bool:
+        return self.remaining() > 0
+
+
 def read_text(path: Path) -> str:
     try:
         return path.read_text(errors="replace")
@@ -232,34 +244,52 @@ def rpmsg_tty_diagnostics() -> str:
     )
 
 
+def read_rpmsg_response(rpmsg, deadline: Deadline) -> str | None:
+    output = bytearray()
+
+    while deadline.active():
+        readable, _, _ = select.select([rpmsg], [], [], deadline.remaining(maximum=0.5))
+        if not readable:
+            continue
+
+        chunk = rpmsg.read(512)
+        if not chunk:
+            continue
+
+        output.extend(chunk)
+        text = output.decode("utf-8", errors="replace")
+        if "CM33: done status=" in text:
+            return text
+
+    return None
+
+
+def try_rpmsg_device(device: Path, command: str, deadline: Deadline) -> str | None:
+    if not device.exists():
+        return None
+
+    with open(device, "r+b", buffering=0) as rpmsg:
+        termios.tcflush(rpmsg.fileno(), termios.TCIOFLUSH)
+        rpmsg.write(command.encode("ascii"))
+        return read_rpmsg_response(rpmsg, deadline)
+
+
 def run_rpmsg_command(command: str) -> str:
     last_error = None
     activate_rpmsgtty()
-    deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
+    deadline = Deadline(RUN_TIMEOUT_SECONDS)
 
-    while time.monotonic() < deadline:
+    while deadline.active():
         for device in rpmsg_candidates():
-            if not device.exists():
-                continue
             try:
-                with open(device, "r+b", buffering=0) as rpmsg:
-                    termios.tcflush(rpmsg.fileno(), termios.TCIOFLUSH)
-                    rpmsg.write(command.encode("ascii"))
-                    output = bytearray()
-                    while time.monotonic() < deadline:
-                        timeout = max(0, min(0.5, deadline - time.monotonic()))
-                        readable, _, _ = select.select([rpmsg], [], [], timeout)
-                        if not readable:
-                            continue
-                        chunk = rpmsg.read(512)
-                        if not chunk:
-                            continue
-                        output.extend(chunk)
-                        text = output.decode("utf-8", errors="replace")
-                        if "CM33: done status=" in text:
-                            return text
+                response = try_rpmsg_device(device, command, deadline)
             except OSError as exc:
                 last_error = f"{device}: {exc}"
+                continue
+
+            if response is not None:
+                return response
+
         time.sleep(0.25)
 
     if last_error is not None:
