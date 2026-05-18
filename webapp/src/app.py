@@ -60,7 +60,6 @@ def wait_for_remoteproc_active() -> None:
 
 
 def check_prerequisites() -> dict:
-    iomem = read_text(Path("/proc/iomem"))
     cmdline = read_text(Path("/proc/cmdline")).strip()
     pte_size = PTE_SOURCE.stat().st_size if PTE_SOURCE.exists() else 0
 
@@ -104,14 +103,6 @@ def check_prerequisites() -> dict:
             "ok": remoteproc_active(),
         },
         {
-            "label": "model range reserved in iomem",
-            "ok": "c0000000-c03fffff : reserved" in iomem.lower(),
-        },
-        {
-            "label": "ethosu range reserved in iomem",
-            "ok": "a8000000-afffffff : reserved" in iomem.lower(),
-        },
-        {
             "label": "ethosu device present",
             "ok": Path("/dev/ethosu0").exists(),
         },
@@ -141,7 +132,6 @@ def check_prerequisites() -> dict:
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
         "cmdline": cmdline,
-        "iomem": iomem,
     }
 
 
