@@ -305,7 +305,7 @@ def start_runner(input_data: bytes) -> dict:
     wait_for_remoteproc_active()
     prereq = check_prerequisites()
     if not prereq["ok"]:
-        return analyze_output(
+        return create_output(
             f"remoteproc_state={remoteproc_state()}\n"
             f"remoteproc_active={str(remoteproc_active()).lower()}\n",
             ["Board prerequisite check failed"],
@@ -330,7 +330,7 @@ def start_runner(input_data: bytes) -> dict:
         f"staged_input_addr=0x{INPUT_ADDR:x}\n"
         f"{rpmsg_output}"
     )
-    return analyze_output(combined, [], prereq)
+    return create_output(combined, [], prereq)
 
 
 def raw_float(raw: int) -> float:
@@ -367,7 +367,7 @@ def classification_from_output(output: str) -> dict | None:
     return result
 
 
-def analyze_output(
+def create_output(
     output: str,
     errors: list[str] | None = None,
     prereq: dict | None = None,
@@ -417,7 +417,7 @@ def run_image_inference():
         return jsonify(start_runner(request.get_data()))
     except Exception as exc:
         return jsonify(
-            analyze_output(
+            create_output(
                 f"remoteproc_state={remoteproc_state()}\n"
                 f"remoteproc_active={str(remoteproc_active()).lower()}\n",
                 [f"{type(exc).__name__}: {exc}"],
