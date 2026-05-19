@@ -23,7 +23,6 @@ RUN apt-get update && \
         python3-pip \
         python3-venv \
         rsync \
-        vim \
         xz-utils && \
     rm -rf /var/lib/apt/lists/*
 
@@ -52,15 +51,15 @@ RUN git clone https://github.com/pytorch/executorch.git /opt/executorch && \
 
 RUN cd /opt/executorch && ./install_executorch.sh
 
-RUN pip list | grep executorch
-
 RUN cd /opt/executorch && \
     ./examples/arm/setup.sh --i-agree-to-the-contained-eula
 
 COPY export_mv2_imx93.py /usr/local/bin/export_mv2_imx93.py
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/export_mv2_imx93.py && \
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
     mkdir -p /workspace/build /ccache
+
+ENV PYTHONPATH=/workspace/executorch
 
 WORKDIR /workspace/executorch
 

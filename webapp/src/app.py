@@ -27,6 +27,18 @@ PAGE_SIZE = mmap.PAGESIZE
 RPMSGTTY_ACTIVATED = False
 
 
+class Deadline:
+    def __init__(self, seconds: float):
+        self.expires_at = time.monotonic() + seconds
+
+    def remaining(self, maximum: float | None = None) -> float:
+        seconds = max(0, self.expires_at - time.monotonic())
+        return min(seconds, maximum) if maximum is not None else seconds
+
+    def active(self) -> bool:
+        return self.remaining() > 0
+
+
 def read_text(path: Path) -> str:
     try:
         return path.read_text(errors="replace")
@@ -60,8 +72,6 @@ def wait_for_remoteproc_active() -> None:
 
 
 def check_prerequisites() -> dict:
-    iomem = read_text(Path("/proc/iomem"))
-    cmdline = read_text(Path("/proc/cmdline")).strip()
     pte_size = PTE_SOURCE.stat().st_size if PTE_SOURCE.exists() else 0
 
     checks = [
@@ -104,14 +114,6 @@ def check_prerequisites() -> dict:
             "ok": remoteproc_active(),
         },
         {
-            "label": "model range reserved in iomem",
-            "ok": "c0000000-c03fffff : reserved" in iomem.lower(),
-        },
-        {
-            "label": "ethosu range reserved in iomem",
-            "ok": "a8000000-afffffff : reserved" in iomem.lower(),
-        },
-        {
             "label": "ethosu device present",
             "ok": Path("/dev/ethosu0").exists(),
         },
@@ -140,8 +142,6 @@ def check_prerequisites() -> dict:
     return {
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
-        "cmdline": cmdline,
-        "iomem": iomem,
     }
 
 
@@ -244,34 +244,52 @@ def rpmsg_tty_diagnostics() -> str:
     )
 
 
+def read_rpmsg_response(rpmsg, deadline: Deadline) -> str | None:
+    output = bytearray()
+
+    while deadline.active():
+        readable, _, _ = select.select([rpmsg], [], [], deadline.remaining(maximum=0.5))
+        if not readable:
+            continue
+
+        chunk = rpmsg.read(512)
+        if not chunk:
+            continue
+
+        output.extend(chunk)
+        text = output.decode("utf-8", errors="replace")
+        if "CM33: done status=" in text:
+            return text
+
+    return None
+
+
+def try_rpmsg_device(device: Path, command: str, deadline: Deadline) -> str | None:
+    if not device.exists():
+        return None
+
+    with open(device, "r+b", buffering=0) as rpmsg:
+        termios.tcflush(rpmsg.fileno(), termios.TCIOFLUSH)
+        rpmsg.write(command.encode("ascii"))
+        return read_rpmsg_response(rpmsg, deadline)
+
+
 def run_rpmsg_command(command: str) -> str:
     last_error = None
     activate_rpmsgtty()
-    deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
+    deadline = Deadline(RUN_TIMEOUT_SECONDS)
 
-    while time.monotonic() < deadline:
+    while deadline.active():
         for device in rpmsg_candidates():
-            if not device.exists():
-                continue
             try:
-                with open(device, "r+b", buffering=0) as rpmsg:
-                    termios.tcflush(rpmsg.fileno(), termios.TCIOFLUSH)
-                    rpmsg.write(command.encode("ascii"))
-                    output = bytearray()
-                    while time.monotonic() < deadline:
-                        timeout = max(0, min(0.5, deadline - time.monotonic()))
-                        readable, _, _ = select.select([rpmsg], [], [], timeout)
-                        if not readable:
-                            continue
-                        chunk = rpmsg.read(512)
-                        if not chunk:
-                            continue
-                        output.extend(chunk)
-                        text = output.decode("utf-8", errors="replace")
-                        if "CM33: done status=" in text:
-                            return text
+                response = try_rpmsg_device(device, command, deadline)
             except OSError as exc:
                 last_error = f"{device}: {exc}"
+                continue
+
+            if response is not None:
+                return response
+
         time.sleep(0.25)
 
     if last_error is not None:
@@ -365,7 +383,7 @@ def analyze_output(
         {"label": label, "needle": needle, "ok": needle in output}
         for label, needle in checks
     ]
-    interesting_lines = []
+    summary_lines = []
     prefixes = (
         "remoteproc_state=",
         "remoteproc_active=",
@@ -375,7 +393,7 @@ def analyze_output(
     )
     for line in output.splitlines():
         if line.startswith(prefixes):
-            interesting_lines.append(line)
+            summary_lines.append(line)
 
     prereq = prereq or check_prerequisites()
     ok = prereq["ok"] and all(item["ok"] for item in checks)
@@ -383,7 +401,7 @@ def analyze_output(
         "ok": ok,
         "prerequisites": prereq,
         "checks": checks,
-        "summary": "\n".join(interesting_lines),
+        "summary": "\n".join(summary_lines),
         "errors": errors or [],
         "classification": classification_from_output(output),
     }
