@@ -72,6 +72,13 @@ def wait_for_remoteproc_active() -> None:
         time.sleep(0.25)
 
 
+def check_result(checks: list[dict]) -> dict:
+    return {
+        "ok": all(item["ok"] for item in checks),
+        "checks": checks,
+    }
+
+
 def check_prerequisites() -> dict:
     pte_size = PTE_SOURCE.stat().st_size if PTE_SOURCE.exists() else 0
 
@@ -140,10 +147,7 @@ def check_prerequisites() -> dict:
         },
     ]
 
-    return {
-        "ok": all(item["ok"] for item in checks),
-        "checks": checks,
-    }
+    return check_result(checks)
 
 
 def stage_input(data: bytes) -> int:
@@ -302,16 +306,6 @@ def run_rpmsg_command(command: str) -> str:
 
 
 def start_runner(input_data: bytes) -> dict:
-    wait_for_remoteproc_active()
-    prereq = check_prerequisites()
-    if not prereq["ok"]:
-        return create_output(
-            f"remoteproc_state={remoteproc_state()}\n"
-            f"remoteproc_active={str(remoteproc_active()).lower()}\n",
-            ["Board prerequisite check failed"],
-            prereq,
-        )
-
     pte_size = write_devmem(PTE_ADDR, PTE_SOURCE.read_bytes())
     pte_magic_after_pte = read_devmem(PTE_ADDR + 4, 4)
     input_size = stage_input(input_data)
@@ -330,7 +324,7 @@ def start_runner(input_data: bytes) -> dict:
         f"staged_input_addr=0x{INPUT_ADDR:x}\n"
         f"{rpmsg_output}"
     )
-    return create_output(combined, [], prereq)
+    return create_output(combined, [])
 
 
 def raw_float(raw: int) -> float:
@@ -341,9 +335,12 @@ def classification_from_output(output: str) -> dict | None:
     match = re.search(r"CM33: top1 index=(\d+) score_raw=(-?\d+)", output)
     if not match:
         return None
+    index = int(match.group(1))
     result = {
-        "index": int(match.group(1)),
-        "label": LABEL_NAMES[index],
+        "index": index,
+        "label": LABEL_NAMES[index]
+        if 0 <= index < len(LABEL_NAMES)
+        else f"class {index}",
         "score": raw_float(int(match.group(2))),
     }
 
@@ -370,18 +367,11 @@ def classification_from_output(output: str) -> dict | None:
 def create_output(
     output: str,
     errors: list[str] | None = None,
-    prereq: dict | None = None,
 ) -> dict:
-    checks = [
-        ("remoteproc active", "remoteproc_active=true"),
-        ("RPMsg completion emitted", "CM33: done status=ok"),
-        ("Top-1 classification emitted", "CM33: top1 index="),
-        ("Top-5 classification emitted", "CM33: top5 index="),
-    ]
-    checks = [
-        {"label": label, "needle": needle, "ok": needle in output}
-        for label, needle in checks
-    ]
+    match = re.search(r"CM33: done status=(\w+)", output)
+    completion_status = match.group(1) if match else None
+
+    classification = classification_from_output(output)
     summary_lines = []
     prefixes = (
         "remoteproc_state=",
@@ -394,15 +384,11 @@ def create_output(
         if line.startswith(prefixes):
             summary_lines.append(line)
 
-    prereq = prereq or check_prerequisites()
-    ok = prereq["ok"] and all(item["ok"] for item in checks)
     return {
-        "ok": ok,
-        "prerequisites": prereq,
-        "checks": checks,
+        "ok": completion_status == "ok" and classification is not None,
         "summary": "\n".join(summary_lines),
         "errors": errors or [],
-        "classification": classification_from_output(output),
+        "classification": classification,
     }
 
 

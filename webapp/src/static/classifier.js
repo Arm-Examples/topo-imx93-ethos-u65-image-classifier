@@ -1,6 +1,5 @@
 const $ = (id) => document.getElementById(id);
 const button = $("run-button");
-const checks = $("checks");
 const prerequisites = $("prerequisites");
 const summary = $("summary");
 const imageFile = $("image-file");
@@ -10,6 +9,8 @@ const classification = $("classification");
 const size = 224;
 const inputBytes = 3 * size * size * Float32Array.BYTES_PER_ELEMENT;
 let tensorBytes = null;
+let prerequisitesOk = false;
+let running = false;
 
 function div(className, text) {
   const item = document.createElement("div");
@@ -25,9 +26,21 @@ function renderChecks(container, items) {
   container.replaceChildren(...rows);
 }
 
+function updateRunButton() {
+  button.disabled =
+    running ||
+    !prerequisitesOk ||
+    !tensorBytes ||
+    tensorBytes.byteLength !== inputBytes;
+}
+
+function renderPrerequisites(data) {
+  prerequisitesOk = Boolean(data?.ok);
+  renderChecks(prerequisites, data?.checks);
+  updateRunButton();
+}
+
 function render(data) {
-  renderChecks(checks, data.checks);
-  renderChecks(prerequisites, data.prerequisites?.checks);
   summary.textContent = [data.errors?.join("\n"), data.summary].filter(Boolean).join("\n\n");
   renderClassification(data.classification, data.ok);
 }
@@ -74,11 +87,18 @@ async function preprocessImage(file) {
 }
 
 async function runInference() {
-  if (!tensorBytes || tensorBytes.byteLength !== inputBytes) {
-    imageStatus.textContent = "Select an image";
+  if (!prerequisitesOk) {
+    classification.textContent = "Board prerequisites failed";
+    updateRunButton();
     return;
   }
-  button.disabled = true;
+  if (!tensorBytes || tensorBytes.byteLength !== inputBytes) {
+    imageStatus.textContent = "Select an image";
+    updateRunButton();
+    return;
+  }
+  running = true;
+  updateRunButton();
   classification.textContent = "Running...";
   try {
     const response = await fetch("/api/run-image", {
@@ -89,9 +109,10 @@ async function runInference() {
     const data = await response.json();
     render(data);
   } catch (error) {
-    render({ ok: false, checks: [], errors: [String(error)], summary: "" });
+    render({ ok: false, errors: [String(error)], summary: "" });
   } finally {
-    button.disabled = false;
+    running = false;
+    updateRunButton();
   }
 }
 
@@ -99,11 +120,12 @@ async function refreshPrerequisites() {
   try {
     const response = await fetch("/api/prerequisites");
     const data = await response.json();
-    renderChecks(prerequisites, data.checks);
+    renderPrerequisites(data);
   } catch (error) {
-    renderChecks(prerequisites, [
-      { ok: false, label: `Unable to load prerequisites: ${error}` },
-    ]);
+    renderPrerequisites({
+      ok: false,
+      checks: [{ ok: false, label: `Unable to load prerequisites: ${error}` }],
+    });
   }
 }
 
@@ -111,19 +133,22 @@ imageFile.addEventListener("change", async () => {
   const file = imageFile.files && imageFile.files[0];
   if (!file) {
     tensorBytes = null;
-    button.disabled = true;
+    updateRunButton();
     imageStatus.textContent = "No image";
     return;
   }
-  button.disabled = true;
+  running = true;
+  updateRunButton();
   imageStatus.textContent = "Preparing...";
   try {
     tensorBytes = await preprocessImage(file);
     imageStatus.textContent = `${file.name} ready (${size}x${size} NCHW)`;
-    button.disabled = false;
   } catch (error) {
     tensorBytes = null;
     imageStatus.textContent = String(error);
+  } finally {
+    running = false;
+    updateRunButton();
   }
 });
 
