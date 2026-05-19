@@ -25,6 +25,7 @@ EXPECTED_MODEL_REG = bytes.fromhex("00000000c00000000000000000400000")
 EXPECTED_ETHOSU_REG = bytes.fromhex("00000000a80000000000000008000000")
 PAGE_SIZE = mmap.PAGESIZE
 RPMSGTTY_ACTIVATED = False
+LABEL_NAMES = [line.strip() for line in LABELS_SOURCE.read_text(errors="replace").splitlines()]
 
 
 class Deadline:
@@ -340,14 +341,10 @@ def classification_from_output(output: str) -> dict | None:
     match = re.search(r"CM33: top1 index=(\d+) score_raw=(-?\d+)", output)
     if not match:
         return None
-    index = int(match.group(1))
-    raw = int(match.group(2))
-    names = [line.strip() for line in LABELS_SOURCE.read_text().splitlines()]
-    label = names[index] if 0 <= index < len(names) else f"class {index}"
     result = {
-        "index": index,
-        "label": label,
-        "score": raw_float(raw),
+        "index": int(match.group(1)),
+        "label": LABEL_NAMES[index],
+        "score": raw_float(int(match.group(2))),
     }
 
     top5 = re.search(
@@ -360,7 +357,9 @@ def classification_from_output(output: str) -> dict | None:
         result["top5"] = [
             {
                 "index": idx,
-                "label": names[idx] if 0 <= idx < len(names) else f"class {idx}",
+                "label": LABEL_NAMES[idx]
+                if 0 <= idx < len(LABEL_NAMES)
+                else f"class {idx}",
                 "score": raw_float(raw_value),
             }
             for idx, raw_value in zip(top_indices, top_raw)
