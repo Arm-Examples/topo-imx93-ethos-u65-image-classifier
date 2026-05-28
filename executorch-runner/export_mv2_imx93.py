@@ -15,7 +15,33 @@ from executorch.exir import (
 from executorch.extension.export_util.utils import save_pte_program
 
 
+_QUANTIZED_DECOMPOSED_LIB = torch.library.Library(
+    "quantized_decomposed", "FRAGMENT"
+)
+
+
+def register_quantized_out_schemas() -> None:
+    existing = set(torch.ops.quantized_decomposed.quantize_per_tensor.overloads())
+    if "out" not in existing:
+        _QUANTIZED_DECOMPOSED_LIB.define(
+            "quantize_per_tensor.out("
+            "Tensor input, float scale, int zero_point, int quant_min, "
+            "int quant_max, ScalarType dtype, *, Tensor(a!) out) -> Tensor(a!)"
+        )
+
+    existing = set(torch.ops.quantized_decomposed.dequantize_per_tensor.overloads())
+    if "out" not in existing:
+        _QUANTIZED_DECOMPOSED_LIB.define(
+            "dequantize_per_tensor.out("
+            "Tensor input, float scale, int zero_point, int quant_min, "
+            "int quant_max, ScalarType dtype, *, ScalarType? out_dtype=None, "
+            "Tensor(a!) out) -> Tensor(a!)"
+        )
+
+
 def main() -> None:
+    register_quantized_out_schemas()
+
     output_dir = Path("/workspace/build/mv2-imx93")
     intermediates_dir = output_dir / "intermediates"
     output_file = output_dir / "mv2_ethosu65_256.pte"
