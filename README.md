@@ -1,7 +1,7 @@
 # MobileNetV2 Classifier on FRDM i.MX 93 Development Board NPU
 
-> This project is a [Topo](https://github.com/arm/topo) template and follows the
-> [Topo Template Format Specification](https://github.com/arm/Topo-Template-Format).
+> This is a [Topo](https://github.com/arm/topo) Project and follows the
+> [Topo Project Specification](https://github.com/arm/topo/tree/main/docs/project-specification).
 > It runs an ExecuTorch MobileNetV2 image classifier on an FRDM i.MX 93 board
 > with Arm Ethos-U acceleration.
 
@@ -136,7 +136,7 @@ topo install remoteproc-runtime --target <user@hostname>
 
 ### Clone the project using `topo`
 
-The clone step will ask you for build arguments:
+The clone step will prompt you for values for the project parameters:
 
 ```bash
 topo clone git@github.com:Arm-Examples/topo-imx93-npu-deployment.git
