@@ -44,7 +44,7 @@ x-topo:
   description: "Runs a Cortex-A web application that sends image inference commands to a resident CM33 ExecuTorch runner over RPMsg."
   features:
     - "remoteproc-runtime"
-  args:
+  args: &args
     EXECUTORCH_BASE_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
       required: false
@@ -53,3 +53,4 @@ x-topo:
       description: Optional GHCR image used as a BuildKit cache source for the CM33 runner build.
       required: false
       default: ghcr.io/arm-examples/topo-imx93-npu-deployment/imx93-runner-build:mcux-v25.09.00-armgcc14.2-ubuntu24.04
+  parameters: *args
