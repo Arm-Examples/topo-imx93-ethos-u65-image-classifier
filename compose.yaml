@@ -42,8 +42,10 @@ services:
 x-topo:
   name: "i.MX93 ExecuTorch runner"
   description: "Runs a Cortex-A web application that sends image inference commands to a resident CM33 ExecuTorch runner over RPMsg."
-  features:
-    - "remoteproc-runtime"
+  requirements:
+    - description: At least one remote processor is available
+      expression: >-
+        facts["target.remoteproc"].exists(key, key.endsWith(".name"))
   args: &args
     EXECUTORCH_BASE_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
