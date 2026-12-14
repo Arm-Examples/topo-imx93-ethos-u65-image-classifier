@@ -45,7 +45,7 @@ x-topo:
   requirements:
     - description: At least one remote processor is available
       expression: >-
-        facts["target.remoteproc"].exists(key, key.endsWith(".name"))
+        size(target.remoteproc) > 0
   args: &args
     EXECUTORCH_BASE_CACHE_IMAGE:
       description: Optional GHCR image used as a BuildKit cache source for the ExecuTorch PTE build.
